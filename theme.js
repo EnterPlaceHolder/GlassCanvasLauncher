@@ -10291,6 +10291,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		repeatOne: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.5 2.5 13.5 4.5 11.5 6.5"/><path d="M2.5 7.5V6a1.5 1.5 0 0 1 1.5-1.5h9.5"/><path d="M4.5 13.5 2.5 11.5 4.5 9.5"/><path d="M13.5 8.5V10a1.5 1.5 0 0 1-1.5 1.5H2.5"/><path d="M7.2 6.8 8.2 6v4" stroke-width="1.6"/></svg>',
 		queueAdd: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h10.5M2.5 8h6.5M2.5 12h5.5M12 9.2v4.6M9.7 11.5h4.6"/></svg>',
 		queueRemove: '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h10.5M2.5 8h6.5M2.5 12h5.5" opacity="0.72"/><path d="M9.9 9.4l3.8 3.8M13.7 9.4l-3.8 3.8" stroke-width="1.75"/></svg>',
+		pin: '<svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true"><path d="M9.828.722a.5.5 0 0 1 .354.146l4.95 4.95a.5.5 0 0 1 0 .707c-.48.48-1.072.588-1.503.588-.177 0-.335-.018-.46-.039l-3.134 3.134a5.9 5.9 0 0 1 .16 1.013c.046.702-.032 1.687-.72 2.375a.5.5 0 0 1-.707 0l-2.829-2.828-3.182 3.182a.5.5 0 0 1-.707-.708l3.182-3.181L2.393 7.232a.5.5 0 0 1 0-.707c.688-.688 1.673-.767 2.375-.72a5.9 5.9 0 0 1 1.013.16l3.134-3.133a2.8 2.8 0 0 1-.04-.461c0-.43.108-1.022.589-1.503a.5.5 0 0 1 .353-.146z"/></svg>',
 	};
 
 	const lclState = {
@@ -10307,7 +10308,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		activeLyricsMeta: { source: null, type: null, spicyInstalled: false, spicyHosted: false, spicyMode: null, npvTriggered: false },
 		spotlightOpen: false,
 		quickOpen: false,
-		libViewFilter: "all", // all | playlists | albums
+		libViewFilter: "all", // all | pinned | playlists | albums
 		libViewQuery: "",
 		libViewSort: "default", // default | az
 		exploreScope: "spotify", // spotify | library
@@ -10325,6 +10326,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		artists: [],
 		playlists: [],
 		albums: [],
+		pinned: [],
+		suppressPinClickUntil: 0,
 		recentTracks: [],
 		topTracks: [],
 		lyricsCache: new Map(),
@@ -10610,22 +10613,32 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	}
 
 	// ---------------- Data Loaders (Spotify 1.3.14 Native APIs First) ----------------
+	function isSpotifyItemPinned(raw) {
+		if (!raw || typeof raw !== "object") return false;
+		if (raw.pinned === true || raw.isPinned === true || raw.pin === true) return true;
+		if (typeof raw.pinnedAt === "number" && raw.pinnedAt > 0) return true;
+		if (typeof raw.pinnedAt === "string" && raw.pinnedAt.length > 0) return true;
+		if (raw.metadata && (raw.metadata.pinned === true || raw.metadata.isPinned === true)) return true;
+		if (raw.item && (raw.item.pinned === true || raw.item.isPinned === true)) return true;
+		return false;
+	}
+
 	async function loadLclPlaylists(force = false) {
 		if (lclState.playlists.length && !force) return lclState.playlists;
 		const out = [];
 		const seen = new Set();
-		const pushPl = (name, uri, image) => {
+		const pushPl = (name, uri, image, pinned) => {
 			if (!uri || !name || seen.has(uri)) return;
 			if (uri === "spotify:collection:tracks" || !String(uri).startsWith("spotify:playlist:")) return;
 			seen.add(uri);
-			out.push({ name, uri, image: artworkUrl(image) || image || "", type: "playlist" });
+			out.push({ name, uri, image: artworkUrl(image) || image || "", type: "playlist", pinned: Boolean(pinned) });
 		};
 		const walk = (items) => {
 			if (!Array.isArray(items)) return;
 			for (const it of items) {
 				if (!it) continue;
 				if ((it.type === "playlist" || String(it.uri || "").startsWith("spotify:playlist:")) && it.uri && it.name) {
-					pushPl(it.name, it.uri, it.images?.[0]?.url || it.metadata?.image_url || "");
+					pushPl(it.name, it.uri, it.images?.[0]?.url || it.metadata?.image_url || "", isSpotifyItemPinned(it));
 				} else if (Array.isArray(it.items)) {
 					walk(it.items);
 				}
@@ -10685,6 +10698,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				image: img,
 				albumType: a.albumType || a.album_type || "album",
 				type: "album",
+				pinned: isSpotifyItemPinned(raw) || isSpotifyItemPinned(a),
 			});
 		};
 		const fetchPagedFilter = async (libApi, filterId) => {
@@ -10729,6 +10743,210 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		}
 		if (out.length || force) lclState.albums = out;
 		return lclState.albums;
+	}
+
+	const LCL_CUSTOM_PINS_KEY = "lcl-custom-pins-v1";
+	const LCL_PINNED_ORDER_KEY = "lcl-pinned-order-v1";
+	function normPinUri(uri) {
+		const raw = String(uri || "").trim().split("?")[0];
+		if (!raw) return "";
+		return raw.replace(/^spotify:user:[^:]+:(playlist|collection):/i, "spotify:$1:");
+	}
+	function readCustomPins() {
+		try {
+			const parsed = JSON.parse(localStorage.getItem(LCL_CUSTOM_PINS_KEY) || "null");
+			if (parsed && typeof parsed === "object") {
+				return {
+					added: Array.isArray(parsed.added) ? parsed.added : [],
+					removed: Array.isArray(parsed.removed) ? parsed.removed : [],
+				};
+			}
+		} catch {}
+		return { added: [], removed: [] };
+	}
+	function writeCustomPins(data) {
+		try {
+			localStorage.setItem(LCL_CUSTOM_PINS_KEY, JSON.stringify({
+				added: Array.isArray(data?.added) ? data.added : [],
+				removed: Array.isArray(data?.removed) ? data.removed : [],
+			}));
+		} catch {}
+	}
+	function readPinnedOrder() {
+		try {
+			const parsed = JSON.parse(localStorage.getItem(LCL_PINNED_ORDER_KEY) || "null");
+			if (Array.isArray(parsed)) return parsed.map((u) => normPinUri(u)).filter(Boolean);
+		} catch {}
+		return [];
+	}
+	function writePinnedOrder(uris) {
+		try {
+			const clean = [];
+			const seen = new Set();
+			for (const u of uris || []) {
+				const c = normPinUri(u);
+				if (!c || seen.has(c)) continue;
+				seen.add(c);
+				clean.push(c);
+			}
+			localStorage.setItem(LCL_PINNED_ORDER_KEY, JSON.stringify(clean));
+		} catch {}
+	}
+	function applyPinnedOrder(items) {
+		const order = readPinnedOrder();
+		if (!order.length || !Array.isArray(items) || items.length < 2) return items;
+		const rank = new Map();
+		order.forEach((u, i) => { if (!rank.has(u)) rank.set(u, i); });
+		return items.slice().sort((a, b) => {
+			const ra = rank.has(normPinUri(a?.uri)) ? rank.get(normPinUri(a?.uri)) : 1e9;
+			const rb = rank.has(normPinUri(b?.uri)) ? rank.get(normPinUri(b?.uri)) : 1e9;
+			if (ra !== rb) return ra - rb;
+			return 0;
+		});
+	}
+
+	async function loadLclPinned(force = false) {
+		if (lclState.pinned.length && !force) return lclState.pinned;
+		const out = [];
+		const seen = new Set();
+		const findExisting = (type, canon) => {
+			const list = type === "album" ? lclState.albums : lclState.playlists;
+			return list.find((x) => normPinUri(x?.uri) === canon) || null;
+		};
+		const pushPinned = (raw, requireFlag = false) => {
+			if (!raw) return;
+			const target = raw.item || raw.album || raw.playlist || raw;
+			if (requireFlag && !isSpotifyItemPinned(raw) && !isSpotifyItemPinned(target)) return;
+			const rawUri = String(target.uri || raw.uri || "");
+			if (!rawUri || rawUri === "spotify:collection:tracks") return;
+			const isAlbum = target.type === "album" || raw.type === "album" || rawUri.startsWith("spotify:album:");
+			const isPlaylist = target.type === "playlist" || raw.type === "playlist" || rawUri.startsWith("spotify:playlist:") || /^spotify:user:[^:]+:playlist:/.test(rawUri);
+			if (!isAlbum && !isPlaylist) return;
+			const type = isAlbum ? "album" : "playlist";
+			const canon = normPinUri(rawUri);
+			if (!canon || seen.has(canon)) return;
+			seen.add(canon);
+			const existing = findExisting(type, canon);
+			const artists = Array.isArray(target.artists)
+				? target.artists.map((x) => x?.name || x?.profile?.name || "").filter(Boolean).join(", ")
+				: "";
+			const rawImg = Array.isArray(target.images)
+				? pickBestImage(target.images, 300)
+				: (target.coverArt?.sources ? pickBestImage(target.coverArt.sources, 300) : (target.metadata?.image_url || raw.images?.[0]?.url || raw.metadata?.image_url || ""));
+			const image = rawImg ? (artworkUrl(rawImg) || rawImg) : (existing?.image || "");
+			const name = target.name || raw.name || existing?.name || (type === "album" ? "Album" : "Playlist");
+			const subtitle = type === "album"
+				? (artists || existing?.subtitle || "Album")
+				: "Playlist";
+			out.push({ name, subtitle, uri: canon, image, type, pinned: true });
+		};
+		const walkFlagged = (items) => {
+			if (!Array.isArray(items)) return;
+			for (const it of items) {
+				if (!it) continue;
+				pushPinned(it, true);
+				if (Array.isArray(it.items)) walkFlagged(it.items);
+			}
+		};
+
+		const libApi = Spicetify.Platform?.LibraryAPI;
+		const rootApi = Spicetify.Platform?.RootlistAPI;
+
+		// 1. Direct pinned getters if Spotify build exposes them
+		if (libApi) {
+			for (const fnName of ["getPinnedItems", "getPinned"]) {
+				if (typeof libApi[fnName] !== "function") continue;
+				try {
+					const res = await libApi[fnName]();
+					const items = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : (Array.isArray(res?.pinned) ? res.pinned : []));
+					for (const it of items) pushPinned(it, false);
+				} catch {}
+			}
+		}
+
+		// 2. Unfiltered LibraryAPI.getContents preserves Spotify's cross-type pin order
+		if (libApi?.getContents) {
+			try {
+				const res = await libApi.getContents({ offset: 0, limit: 100, flattenTree: true });
+				if (Array.isArray(res?.pinned)) {
+					for (const it of res.pinned) pushPinned(it, false);
+				}
+				if (Array.isArray(res?.items)) {
+					for (const it of res.items) pushPinned(it, true);
+				}
+			} catch {}
+		}
+
+		// 3. Merge any pinned items already returned by filtered loaders or RootlistAPI
+		for (const pl of lclState.playlists) { if (pl?.pinned) pushPinned(pl, false); }
+		for (const al of lclState.albums) { if (al?.pinned) pushPinned(al, false); }
+		if (rootApi?.getContents) {
+			try {
+				const res = await rootApi.getContents({ limit: 500 });
+				walkFlagged(res?.items || res);
+			} catch {}
+		}
+
+		// 4. Last-resort fallback: inspect mounted native Spotify sidebar DOM for pin icons
+		if (!out.length && typeof document?.querySelectorAll === "function") {
+			try {
+				const roots = document.querySelectorAll('nav[aria-label*="Your Library" i], #Desktop_LeftSidebar_Id, [data-testid="your-library-list"]');
+				const seenDom = new Set();
+				const hrefRe = new RegExp("/(album|playlist)/([A-Za-z0-9]+)");
+				for (const root of roots) {
+					const rows = root?.querySelectorAll?.('li, [role="listitem"], [role="row"], [data-testid^="rootlist-item"]') || [];
+					for (const row of rows) {
+						if (!row?.querySelector) continue;
+						const pinEl = row.querySelector('svg[aria-label*="Pinned" i], [aria-label*="Pinned" i], [data-testid*="pin" i]');
+						if (!pinEl) continue;
+						const link = row.querySelector('a[href*="/album/"], a[href*="/playlist/"]');
+						const href = link?.getAttribute?.("href") || "";
+						const m = hrefRe.exec(href);
+						if (!m) continue;
+						const type = m[1];
+						const canon = normPinUri("spotify:" + type + ":" + m[2]);
+						if (!canon || seenDom.has(canon)) continue;
+						seenDom.add(canon);
+						const existing = findExisting(type, canon);
+						const titleText = (existing?.name || link?.textContent || row.getAttribute?.("aria-label") || "").trim();
+						if (!existing && !titleText) continue;
+						pushPinned({
+							type,
+							uri: canon,
+							name: existing?.name || titleText,
+							subtitle: existing?.subtitle || (type === "album" ? "Album" : "Playlist"),
+							image: existing?.image || "",
+						}, false);
+					}
+				}
+			} catch {}
+		}
+
+		const custom = readCustomPins();
+		const removedSet = new Set(custom.removed.map((u) => normPinUri(u)).filter(Boolean));
+		const filtered = out.filter((it) => !removedSet.has(normPinUri(it.uri)));
+		const keptSet = new Set(filtered.map((it) => normPinUri(it.uri)));
+		for (const item of custom.added) {
+			const canon = normPinUri(item?.uri);
+			if (!canon || removedSet.has(canon) || keptSet.has(canon)) continue;
+			const isAlbum = item?.type === "album" || canon.startsWith("spotify:album:");
+			const isPlaylist = item?.type === "playlist" || canon.startsWith("spotify:playlist:");
+			if (!isAlbum && !isPlaylist) continue;
+			const type = isAlbum ? "album" : "playlist";
+			const existing = findExisting(type, canon);
+			keptSet.add(canon);
+			filtered.push({
+				name: item?.name || existing?.name || (type === "album" ? "Album" : "Playlist"),
+				subtitle: type === "album" ? (item?.subtitle || existing?.subtitle || "Album") : "Playlist",
+				uri: canon,
+				image: item?.image || existing?.image || "",
+				type,
+				pinned: true,
+			});
+		}
+
+		lclState.pinned = applyPinnedOrder(filtered);
+		return lclState.pinned;
 	}
 
 	async function loadLclRecentAndTop() {
@@ -11007,6 +11225,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			counts: {
 				playlists: lclState.playlists.length,
 				albums: lclState.albums.length,
+				pinned: lclState.pinned.length,
 				recent: lclState.recentTracks.length,
 				top: lclState.topTracks.length,
 				lyricsCache: lclState.lyricsCache.size,
@@ -12112,7 +12331,24 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			recRow.className = "lcl-cover-grid";
 			recShelf.append(recHead, recRow);
 
-			homeView.append(heroStage, upNextCard, homeDuo, albShelf, recShelf);
+			const pinnedCard = document.createElement("section");
+			pinnedCard.id = "lcl-home-pinned";
+			pinnedCard.className = "lcl-soft-card lcl-pinned-card";
+			pinnedCard.hidden = true;
+			const pinnedHead = document.createElement("div");
+			pinnedHead.className = "lcl-soft-head";
+			pinnedHead.innerHTML = '<h2 class="lcl-soft-title lcl-pinned-heading"><span class="lcl-pin-icon">' + LCL_ICONS.pin + '</span>Pinned</h2>';
+			const pinnedSeeAll = document.createElement("button");
+			pinnedSeeAll.type = "button";
+			pinnedSeeAll.className = "lcl-link-btn";
+			pinnedSeeAll.textContent = "See all";
+			pinnedSeeAll.addEventListener("click", () => openView("library", { filter: "pinned" }));
+			pinnedHead.appendChild(pinnedSeeAll);
+			const pinnedGrid = document.createElement("div");
+			pinnedGrid.className = "lcl-pinned-grid";
+			pinnedCard.append(pinnedHead, pinnedGrid);
+
+			homeView.append(heroStage, upNextCard, pinnedCard, homeDuo, albShelf, recShelf);
 
 			function renderHomeUpNext() {
 				homeUpNextStrip.textContent = "";
@@ -12183,6 +12419,56 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 
 				renderHomeUpNext();
+
+				// Pinned Albums & Playlists (integrated directly from Spotify, drag-to-reorder synced with Library)
+				pinnedGrid.textContent = "";
+				const pinItems = lclState.pinned.slice(0, 8);
+				for (const it of pinItems) {
+					const tile = document.createElement("div");
+					tile.className = pinItems.length > 1 ? "lcl-pin-tile is-pin-draggable" : "lcl-pin-tile";
+					tile.dataset.pinDragUri = canonicalCollectionUri(it.uri || "");
+					tile.setAttribute("role", "button");
+					tile.tabIndex = 0;
+					tile.dataset.contextUri = it.uri || "";
+					const box = document.createElement("div");
+					box.className = "lcl-pin-tile-box";
+					const img = document.createElement("img");
+					img.className = "lcl-pin-tile-img";
+					img.alt = "";
+					img.loading = "lazy";
+					img.decoding = "async";
+					if (it.image) img.src = it.image;
+					const pb = document.createElement("button");
+					pb.type = "button";
+					pb.className = "lcl-pin-tile-play";
+					pb.dataset.playContextUri = it.uri || "";
+					pb.dataset.playContextName = it.name || "";
+					pb.setAttribute("aria-label", "Play " + it.name);
+					pb.innerHTML = LCL_ICONS.play;
+					pb.addEventListener("click", (e) => { e.stopPropagation(); toggleOrPlayCollection(it.uri); });
+					box.append(img, pb);
+					const meta = document.createElement("div");
+					meta.className = "lcl-pin-tile-meta";
+					const t = document.createElement("div");
+					t.className = "lcl-pin-tile-title";
+					t.textContent = it.name;
+					const sub = document.createElement("div");
+					sub.className = "lcl-pin-tile-sub";
+					sub.textContent = it.type === "album"
+						? (it.subtitle && it.subtitle !== "Album" ? "Album · " + it.subtitle : "Album")
+						: "Playlist";
+					meta.append(t, sub);
+					tile.append(box, meta);
+					const openPinned = () => {
+						if (Date.now() < (lclState.suppressPinClickUntil || 0)) return;
+						openView("detail", { type: it.type, uri: it.uri, name: it.name, image: it.image, subtitle: it.subtitle || (it.type === "album" ? "Album" : "Playlist") });
+					};
+					tile.addEventListener("click", openPinned);
+					tile.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPinned(); } });
+					pinnedGrid.appendChild(tile);
+				}
+				pinnedCard.hidden = pinItems.length === 0;
+				attachPinnedDragReorder(pinnedGrid, ".lcl-pin-tile.is-pin-draggable", "tile");
 
 				// Quick Play: 3x2 true 1:1 square cover tiles (zero cropping, zero Liked Songs)
 				jumpGrid.textContent = "";
@@ -12367,7 +12653,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 
 			const libSeg = document.createElement("div");
 			libSeg.className = "lcl-seg";
-			const libTabIds = ["all", "playlists", "albums"];
+			const libTabIds = ["all", "pinned", "playlists", "albums"];
 			const libTabBtns = libTabIds.map((id) => {
 				const b = document.createElement("button");
 				b.type = "button";
@@ -12388,13 +12674,17 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			function renderFullLibraryView() {
 				const pCount = lclState.playlists.length;
 				const aCount = lclState.albums.length;
-				libStats.textContent = `${pCount} Playlist${pCount === 1 ? "" : "s"} · ${aCount} Saved Album${aCount === 1 ? "" : "s"}`;
+				const pinCount = lclState.pinned.length;
+				if (lclState.libViewFilter === "pinned" && pinCount === 0) lclState.libViewFilter = "all";
+				const pinPrefix = pinCount > 0 ? pinCount + " Pinned · " : "";
+				libStats.textContent = pinPrefix + pCount + " Playlist" + (pCount === 1 ? "" : "s") + " · " + aCount + " Saved Album" + (aCount === 1 ? "" : "s");
 				libSortBtn.classList.toggle("is-active", lclState.libViewSort === "az");
 				libSortBtn.textContent = lclState.libViewSort === "az" ? "Sorted A–Z" : "Sort A–Z";
-				const counts = [pCount + aCount, pCount, aCount];
-				const labels = ["All", "Playlists", "Albums"];
+				const counts = [pCount + aCount, pinCount, pCount, aCount];
+				const labels = ["All", "Pinned", "Playlists", "Albums"];
 				libTabBtns.forEach((b, i) => {
-					b.textContent = `${labels[i]} (${counts[i]})`;
+					b.hidden = libTabIds[i] === "pinned" && pinCount === 0;
+					b.textContent = labels[i] + " (" + counts[i] + ")";
 					b.classList.toggle("is-active", libTabIds[i] === lclState.libViewFilter);
 				});
 
@@ -12426,30 +12716,79 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					libContent.appendChild(sec);
 				};
 
+				const pinFiltered = lclState.pinned.filter((it) => {
+					if (lclState.libViewFilter === "playlists" && it.type !== "playlist") return false;
+					if (lclState.libViewFilter === "albums" && it.type !== "album") return false;
+					if (!q) return true;
+					return String(it.name || "").toLowerCase().includes(q) || String(it.subtitle || "").toLowerCase().includes(q);
+				});
+				const attachCardPinBtn = (card, type, item) => {
+					const box = card.querySelector?.(".lcl-cover-box");
+					if (!box || !item?.uri) return card;
+					const isPin = isCollectionPinnedLocal(item.uri);
+					const btn = document.createElement("button");
+					btn.type = "button";
+					btn.className = isPin ? "lcl-card-pin-btn lcl-pin-badge is-pinned" : "lcl-card-pin-btn";
+					btn.dataset.pinUri = canonicalCollectionUri(item.uri);
+					btn.title = isPin ? "Unpin" : "Pin to top";
+					btn.setAttribute("aria-label", (isPin ? "Unpin " : "Pin ") + (item.name || ""));
+					btn.setAttribute("aria-pressed", String(isPin));
+					btn.innerHTML = LCL_ICONS.pin;
+					btn.addEventListener("click", (e) => {
+						e.stopPropagation();
+						safe(() => toggleCollectionPin(type, item.uri, item));
+					});
+					box.appendChild(btn);
+					return card;
+				};
+				const pinCards = pinFiltered.map((it) => {
+					const card = attachCardPinBtn(makeCoverCard({
+						title: it.name,
+						subtitle: it.type === "album" ? (it.subtitle && it.subtitle !== "Album" ? "Album · " + it.subtitle : "Album") : "Playlist",
+						image: it.image,
+						contextUri: it.uri,
+						onOpen: () => {
+							if (Date.now() < (lclState.suppressPinClickUntil || 0)) return;
+							openView("detail", { type: it.type, uri: it.uri, name: it.name, image: it.image, subtitle: it.subtitle || (it.type === "album" ? "Album" : "Playlist") });
+						},
+						onPlay: () => Spicetify.Player?.playUri?.(it.uri),
+					}), it.type, it);
+					card.dataset.pinDragUri = canonicalCollectionUri(it.uri);
+					if (pinFiltered.length > 1) card.classList.add("is-pin-draggable");
+					return card;
+				});
+				const pinnedCanonSet = new Set(lclState.pinned.map((it) => canonicalCollectionUri(it?.uri)).filter(Boolean));
 				const plCards = (lclState.libViewFilter === "all" || lclState.libViewFilter === "playlists")
-					? pls.map((pl) => makeCoverCard({
+					? pls.filter((pl) => !pinnedCanonSet.has(canonicalCollectionUri(pl.uri))).map((pl) => attachCardPinBtn(makeCoverCard({
 						title: pl.name,
 						subtitle: "Playlist",
 						image: pl.image,
 						contextUri: pl.uri,
 						onOpen: () => openView("detail", { type: "playlist", uri: pl.uri, name: pl.name, image: pl.image, subtitle: "Playlist" }),
 						onPlay: () => Spicetify.Player?.playUri?.(pl.uri),
-					}))
+					}), "playlist", pl))
 					: [];
 				const alCards = (lclState.libViewFilter === "all" || lclState.libViewFilter === "albums")
-					? als.map((al) => makeCoverCard({
+					? als.filter((al) => !pinnedCanonSet.has(canonicalCollectionUri(al.uri))).map((al) => attachCardPinBtn(makeCoverCard({
 						title: al.name,
 						subtitle: al.subtitle || "Album",
 						image: al.image,
 						contextUri: al.uri,
 						onOpen: () => openView("detail", { type: "album", uri: al.uri, name: al.name, image: al.image, subtitle: al.subtitle }),
 						onPlay: () => Spicetify.Player?.playUri?.(al.uri),
-					}))
+					}), "album", al))
 					: [];
 
-				addSec("Playlists", plCards);
-				addSec("Saved Albums", alCards);
-				if (!plCards.length && !alCards.length) {
+				addSec("Pinned", pinCards);
+				if (pinCards.length > 1) {
+					const pinSecGrid = libContent.querySelector?.(".lcl-section .lcl-cover-grid");
+					if (pinSecGrid) attachPinnedDragReorder(pinSecGrid, ".lcl-cover-card.is-pin-draggable", "card");
+				}
+				if (lclState.libViewFilter !== "pinned") {
+					addSec("Playlists", plCards);
+					addSec("Saved Albums", alCards);
+				}
+				if (!pinCards.length && !plCards.length && !alCards.length) {
 					const em = document.createElement("div");
 					em.className = "lcl-empty-state";
 					em.textContent = q ? "Nothing in your library matches that filter." : "No items loaded yet. Tap refresh to try again.";
@@ -13413,6 +13752,567 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			detailView.className = "lcl-view lcl-detail-view";
 			detailView.hidden = true;
 
+			function parseContainsBool(res) {
+				if (typeof res === "boolean") return res;
+				if (Array.isArray(res) && typeof res[0] === "boolean") return res[0];
+				if (res && Array.isArray(res.items) && typeof res.items[0] === "boolean") return res.items[0];
+				return null;
+			}
+
+			async function tryApiContains(api, uri) {
+				if (!api || typeof api.contains !== "function" || !uri) return null;
+				const attempts = [
+					() => api.contains(uri),
+					() => api.contains([uri]),
+					() => api.contains({ uris: [uri] }),
+				];
+				for (const fn of attempts) {
+					try {
+						const parsed = parseContainsBool(await fn());
+						if (parsed !== null) return parsed;
+					} catch {}
+				}
+				return null;
+			}
+
+			function isCollectionSavedLocal(type, uri) {
+				const canon = canonicalCollectionUri(uri);
+				if (!canon) return false;
+				const arr = type === "album" ? lclState.albums : lclState.playlists;
+				return arr.some((it) => canonicalCollectionUri(it?.uri) === canon);
+			}
+
+			async function fetchCollectionSavedState(type, uri) {
+				const canon = canonicalCollectionUri(uri);
+				if (!canon) return false;
+				const id = canon.split(":")[2] || "";
+				if (type === "album") {
+					const libHit = await tryApiContains(Spicetify.Platform?.LibraryAPI, canon);
+					if (libHit !== null) return libHit;
+					if (id && Spicetify.CosmosAsync?.get) {
+						try {
+							const res = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/me/albums/contains?ids=" + encodeURIComponent(id));
+							const parsed = parseContainsBool(res);
+							if (parsed !== null) return parsed;
+						} catch {}
+					}
+					return isCollectionSavedLocal("album", canon);
+				}
+				if (type === "playlist") {
+					const rootHit = await tryApiContains(Spicetify.Platform?.RootlistAPI, canon);
+					if (rootHit !== null) return rootHit;
+					const libHit = await tryApiContains(Spicetify.Platform?.LibraryAPI, canon);
+					if (libHit !== null) return libHit;
+					if (typeof Spicetify.Platform?.PlaylistAPI?.getMetadata === "function") {
+						try {
+							const meta = await Spicetify.Platform.PlaylistAPI.getMetadata(canon);
+							if (typeof meta?.inLibrary === "boolean") return meta.inLibrary;
+							if (typeof meta?.isFollowing === "boolean") return meta.isFollowing;
+						} catch {}
+					}
+					if (id && Spicetify.CosmosAsync?.get) {
+						try {
+							let username = Spicetify.Platform?.Session?.username || "";
+							if (!username && typeof Spicetify.Platform?.UserAPI?.getUser === "function") {
+								const u = await Spicetify.Platform.UserAPI.getUser().catch(() => null);
+								username = u?.username || "";
+							}
+							if (username) {
+								const res = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/playlists/" + encodeURIComponent(id) + "/followers/contains?ids=" + encodeURIComponent(username));
+								const parsed = parseContainsBool(res);
+								if (parsed !== null) return parsed;
+							}
+						} catch {}
+					}
+					return isCollectionSavedLocal("playlist", canon);
+				}
+				return false;
+			}
+
+			function applyCollectionSavedOptimistic(type, uri, saved, info) {
+				const canon = canonicalCollectionUri(uri);
+				if (!canon) return;
+				if (type === "album") {
+					const rest = lclState.albums.filter((it) => canonicalCollectionUri(it?.uri) !== canon);
+					if (saved) {
+						rest.unshift({
+							name: info?.name || "Album",
+							subtitle: info?.subtitle || "Album",
+							uri: canon,
+							image: info?.image || "",
+							albumType: "album",
+							type: "album",
+						});
+					}
+					lclState.albums = rest;
+				} else if (type === "playlist") {
+					const rest = lclState.playlists.filter((it) => canonicalCollectionUri(it?.uri) !== canon);
+					if (saved) {
+						rest.unshift({
+							name: info?.name || "Playlist",
+							uri: canon,
+							image: info?.image || "",
+							type: "playlist",
+						});
+					}
+					lclState.playlists = rest;
+				}
+				if (!saved) {
+					lclState.pinned = lclState.pinned.filter((it) => canonicalCollectionUri(it?.uri) !== canon);
+					const custom = readCustomPins();
+					const nextAdded = custom.added.filter((x) => normPinUri(x?.uri) !== canon);
+					if (nextAdded.length !== custom.added.length) {
+						writeCustomPins({ added: nextAdded, removed: custom.removed });
+					}
+				}
+				safe(renderHomeShelves);
+				safe(renderFullLibraryView);
+				lclState.libIndexDirty = true;
+				safe(() => scheduleAutoReindex(true));
+			}
+
+			function isCollectionPinnedLocal(uri) {
+				const canon = canonicalCollectionUri(uri);
+				if (!canon) return false;
+				return lclState.pinned.some((p) => canonicalCollectionUri(p?.uri) === canon);
+			}
+
+			function syncDetailCollectionButtons(canon, opts) {
+				const view = detailView;
+				if (!view?.querySelector) return;
+				if (opts && typeof opts.saved === "boolean") {
+					const sb = view.querySelector(".lcl-detail-save-btn");
+					if (sb && canonicalCollectionUri(sb.dataset.collectionUri || "") === canon) {
+						const saved = opts.saved;
+						const label = saved ? "Remove" : "Save";
+						sb.classList.toggle("is-saved", saved);
+						sb.classList.toggle("is-unsaved", !saved);
+						sb.textContent = label;
+						sb.setAttribute("aria-label", label);
+						sb.setAttribute("aria-pressed", String(saved));
+						sb.title = saved ? "Remove from library" : "Save to library";
+					}
+				}
+			}
+
+			function applyCollectionPinnedOptimistic(type, uri, pinned, info) {
+				const canon = canonicalCollectionUri(uri);
+				if (!canon) return;
+				const rest = lclState.pinned.filter((it) => canonicalCollectionUri(it?.uri) !== canon);
+				if (pinned) {
+					const srcList = type === "album" ? lclState.albums : lclState.playlists;
+					const existing = srcList.find((x) => canonicalCollectionUri(x?.uri) === canon) || null;
+					rest.unshift({
+						name: info?.name || existing?.name || (type === "album" ? "Album" : "Playlist"),
+						subtitle: type === "album" ? (info?.subtitle || existing?.subtitle || "Album") : "Playlist",
+						uri: canon,
+						image: info?.image || existing?.image || "",
+						type,
+						pinned: true,
+					});
+				}
+				lclState.pinned = rest;
+				writePinnedOrder(lclState.pinned.map((x) => canonicalCollectionUri(x?.uri)).filter(Boolean));
+				const arr = type === "album" ? lclState.albums : lclState.playlists;
+				for (const item of arr) {
+					if (canonicalCollectionUri(item?.uri) === canon) item.pinned = Boolean(pinned);
+				}
+				safe(renderHomeShelves);
+				safe(renderFullLibraryView);
+			}
+
+			function commitPinnedReorder(newSubsetUris) {
+				const ordered = [];
+				const subsetSet = new Set();
+				for (const u of newSubsetUris || []) {
+					const c = canonicalCollectionUri(u);
+					if (!c || subsetSet.has(c)) continue;
+					subsetSet.add(c);
+					ordered.push(c);
+				}
+				if (!ordered.length) return;
+				const current = lclState.pinned.slice();
+				const byUri = new Map();
+				const slots = [];
+				for (let i = 0; i < current.length; i++) {
+					const c = canonicalCollectionUri(current[i]?.uri);
+					if (subsetSet.has(c)) {
+						slots.push(i);
+						byUri.set(c, current[i]);
+					}
+				}
+				const replacement = ordered.map((u) => byUri.get(u)).filter(Boolean);
+				if (replacement.length !== slots.length) return;
+				const next = current.slice();
+				for (let k = 0; k < slots.length; k++) next[slots[k]] = replacement[k];
+				lclState.pinned = next;
+				writePinnedOrder(next.map((x) => canonicalCollectionUri(x?.uri)).filter(Boolean));
+				safe(renderHomeShelves);
+				safe(renderFullLibraryView);
+			}
+
+			function attachPinnedDragReorder(gridEl, itemSelector, variant) {
+				if (!gridEl?.querySelectorAll) return;
+				const itemArr = Array.from(gridEl.querySelectorAll(itemSelector));
+				if (itemArr.length < 2) return;
+				const reducedMotion = () => {
+					try { return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches); } catch { return false; }
+				};
+
+				for (let origIdx = 0; origIdx < itemArr.length; origIdx++) {
+					const item = itemArr[origIdx];
+					item.draggable = false;
+					if (item.querySelectorAll) {
+						for (const imgEl of item.querySelectorAll("img")) imgEl.draggable = false;
+					}
+					item.addEventListener("dragstart", (e) => { e.preventDefault?.(); });
+
+					item.addEventListener("pointerdown", (downEv) => {
+						if (downEv.button !== undefined && downEv.button !== 0) return;
+						if (downEv.target?.closest?.("button")) return;
+						const draggedUri = canonicalCollectionUri(item.dataset?.pinDragUri || "");
+						if (!draggedUri) return;
+
+						const startX = Number(downEv.clientX) || 0;
+						const startY = Number(downEv.clientY) || 0;
+						const origSlot = origIdx;
+						const itemUris = itemArr.map((el) => canonicalCollectionUri(el.dataset?.pinDragUri || ""));
+						const order = itemArr.map((_, i) => i);
+						let curSlot = origSlot;
+						let active = false;
+						let slotRects = null;
+						let gridRect = null;
+						let startRect = null;
+						let startScrollTop = 0;
+						let placeholder = null;
+						let settleTimer = 0;
+
+						const cleanupListeners = () => {
+							window.removeEventListener?.("pointermove", onMove);
+							window.removeEventListener?.("pointerup", onUp);
+							window.removeEventListener?.("pointercancel", onCancel);
+							window.removeEventListener?.("keydown", onKeyDown);
+						};
+
+						const startDrag = (ev) => {
+							active = true;
+							startScrollTop = Number(osStage?.scrollTop) || 0;
+							slotRects = itemArr.map((el) => el.getBoundingClientRect());
+							gridRect = gridEl.getBoundingClientRect();
+							startRect = slotRects[origSlot];
+
+							placeholder = document.createElement("div");
+							placeholder.className = "lcl-pin-drop-placeholder " + (variant === "tile" ? "is-tile" : "is-card");
+							placeholder.dataset.dropSlot = String(origSlot);
+							if (startRect.width > 0) placeholder.style.width = Math.round(startRect.width) + "px";
+							if (startRect.height > 0) placeholder.style.height = Math.round(startRect.height) + "px";
+							placeholder.style.transform = "translate3d(0, 0, 0)";
+							gridEl.insertBefore(placeholder, item);
+
+							for (let i = 0; i < itemArr.length; i++) {
+								if (i === origSlot) continue;
+								itemArr[i].style.willChange = "transform";
+								itemArr[i].style.transition = reducedMotion() ? "none" : "transform 240ms cubic-bezier(0.22, 1, 0.36, 1)";
+								itemArr[i].style.transform = "translate3d(0, 0, 0)";
+							}
+
+							const portalHost = document.getElementById("lcl-os-shell") || document.body;
+							portalHost.appendChild(item);
+							item.classList.add("is-dragging");
+							item.style.position = "fixed";
+							item.style.left = startRect.left + "px";
+							item.style.top = startRect.top + "px";
+							if (startRect.width > 0) item.style.width = startRect.width + "px";
+							if (startRect.height > 0) item.style.height = startRect.height + "px";
+							item.style.margin = "0";
+							item.style.zIndex = "240";
+							item.style.pointerEvents = "none";
+							item.style.transition = "none";
+							item.style.willChange = "transform";
+							document.body.classList.add("lcl-dragging-pins");
+							ev.preventDefault?.();
+						};
+
+						const hitTestStaticSlot = (cx, cy) => {
+							for (let s = 0; s < slotRects.length; s++) {
+								const r = slotRects[s];
+								if (r.width > 0 && r.height > 0 && cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) {
+									return s;
+								}
+							}
+							if (gridRect.width > 0 && gridRect.height > 0 && (cx < gridRect.left - 72 || cx > gridRect.right + 72 || cy < gridRect.top - 72 || cy > gridRect.bottom + 72)) {
+								return -1;
+							}
+							let bestSlot = -1;
+							let bestDist = Infinity;
+							for (let s = 0; s < slotRects.length; s++) {
+								const r = slotRects[s];
+								if (r.width <= 0 || r.height <= 0) continue;
+								const d = Math.hypot(cx - (r.left + r.width / 2), cy - (r.top + r.height / 2));
+								if (d < bestDist) {
+									bestDist = d;
+									bestSlot = s;
+								}
+							}
+							return bestSlot;
+						};
+
+						const applySlotTransforms = () => {
+							const phRect = slotRects[curSlot];
+							const phOrig = slotRects[origSlot];
+							placeholder.dataset.dropSlot = String(curSlot);
+							placeholder.style.transition = reducedMotion() ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+							placeholder.style.transform = "translate3d(" + (phRect.left - phOrig.left) + "px, " + (phRect.top - phOrig.top) + "px, 0)";
+
+							for (let idx = 0; idx < itemArr.length; idx++) {
+								if (idx === origSlot) continue;
+								const slotPos = order.indexOf(idx);
+								const dest = slotRects[slotPos];
+								const base = slotRects[idx];
+								const sx = dest.left - base.left;
+								const sy = dest.top - base.top;
+								itemArr[idx].style.transform = "translate3d(" + sx + "px, " + sy + "px, 0)";
+							}
+						};
+
+						const onMove = (ev) => {
+							const dx = (Number(ev.clientX) || 0) - startX;
+							const dy = (Number(ev.clientY) || 0) - startY;
+							if (!active) {
+								if (Math.hypot(dx, dy) < 6) return;
+								startDrag(ev);
+							}
+							ev.preventDefault?.();
+							item.style.transform = "translate3d(" + dx + "px, " + dy + "px, 0) scale(1.03)";
+							const scrollDy = (Number(osStage?.scrollTop) || 0) - startScrollTop;
+							const cx = startRect.left + startRect.width / 2 + dx;
+							const cy = startRect.top + startRect.height / 2 + dy + scrollDy;
+							const targetSlot = hitTestStaticSlot(cx, cy);
+							if (targetSlot !== -1 && targetSlot !== curSlot) {
+								order.splice(curSlot, 1);
+								order.splice(targetSlot, 0, origSlot);
+								curSlot = targetSlot;
+								applySlotTransforms();
+							}
+						};
+
+						const resetVisuals = () => {
+							if (settleTimer) { clearTimeout(settleTimer); settleTimer = 0; }
+							document.body.classList.remove("lcl-dragging-pins");
+							item.classList.remove("is-dragging", "is-settling");
+							for (let i = 0; i < itemArr.length; i++) {
+								if (i === origSlot) continue;
+								itemArr[i].style.transition = "";
+								itemArr[i].style.transform = "";
+								itemArr[i].style.willChange = "";
+							}
+							item.remove?.();
+							placeholder?.remove?.();
+						};
+
+						const onCancel = () => {
+							cleanupListeners();
+							if (!active) return;
+							lclState.suppressPinClickUntil = Date.now() + 220;
+							resetVisuals();
+							safe(renderHomeShelves);
+							safe(renderFullLibraryView);
+						};
+
+						const onKeyDown = (ev) => {
+							if (ev.key === "Escape" && active) {
+								ev.preventDefault?.();
+								onCancel();
+							}
+						};
+
+						const onUp = () => {
+							cleanupListeners();
+							if (!active) return;
+							lclState.suppressPinClickUntil = Date.now() + 260;
+							const finalOrder = order.map((idx) => itemUris[idx]).filter(Boolean);
+							const dest = slotRects[curSlot];
+							const scrollDy = (Number(osStage?.scrollTop) || 0) - startScrollTop;
+							const finish = () => {
+								resetVisuals();
+								commitPinnedReorder(finalOrder);
+							};
+							if (reducedMotion() || dest.width <= 0) {
+								finish();
+							} else {
+								item.classList.add("is-settling");
+								item.style.transition = "transform 210ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 210ms ease-out";
+								item.style.transform = "translate3d(" + (dest.left - startRect.left) + "px, " + (dest.top - scrollDy - startRect.top) + "px, 0) scale(1)";
+								settleTimer = setTimeout(finish, 215);
+							}
+						};
+
+						window.addEventListener?.("pointermove", onMove);
+						window.addEventListener?.("pointerup", onUp);
+						window.addEventListener?.("pointercancel", onCancel);
+						window.addEventListener?.("keydown", onKeyDown);
+					});
+				}
+			}
+
+			function updateCustomPinOverride(type, canon, shouldPin, info, clearOnly) {
+				const custom = readCustomPins();
+				let added = custom.added.filter((x) => normPinUri(x?.uri) !== canon);
+				let removed = custom.removed.filter((u) => normPinUri(u) !== canon);
+				if (!clearOnly) {
+					if (shouldPin) {
+						added.unshift({
+							type,
+							uri: canon,
+							name: info?.name || (type === "album" ? "Album" : "Playlist"),
+							subtitle: type === "album" ? (info?.subtitle || "Album") : "Playlist",
+							image: info?.image || "",
+						});
+					} else {
+						removed.push(canon);
+					}
+				}
+				writeCustomPins({ added, removed });
+			}
+
+			async function mutateCollectionPin(type, uri, shouldPin, info) {
+				const canon = canonicalCollectionUri(uri);
+				if (!canon) return { nativeSynced: false, limitHit: false };
+				const methods = shouldPin
+					? ["pin", "pinItem", "pinItems", "addPin"]
+					: ["unpin", "unpinItem", "unpinItems", "removePin"];
+				const apis = [Spicetify.Platform?.LibraryAPI, Spicetify.Platform?.RootlistAPI].filter(Boolean);
+				let nativeSynced = false;
+				let lastErr = null;
+				for (const api of apis) {
+					for (const name of methods) {
+						if (typeof api[name] !== "function") continue;
+						const attempts = [
+							() => api[name](canon),
+							() => api[name]({ uri: canon }),
+							() => api[name]({ uris: [canon] }),
+							() => api[name]([canon]),
+						];
+						for (const fn of attempts) {
+							try {
+								await fn();
+								nativeSynced = true;
+								break;
+							} catch (e) {
+								lastErr = e;
+							}
+						}
+						if (nativeSynced) break;
+					}
+					if (nativeSynced) break;
+				}
+				if (nativeSynced) {
+					updateCustomPinOverride(type, canon, shouldPin, info, true);
+					return { nativeSynced: true, limitHit: false };
+				}
+				updateCustomPinOverride(type, canon, shouldPin, info, false);
+				const limitHit = /limit|max|four|4/i.test(String(lastErr?.message || lastErr || ""));
+				return { nativeSynced: false, limitHit };
+			}
+
+			async function toggleCollectionPin(type, uri, info, forceState) {
+				const canon = canonicalCollectionUri(uri);
+				if (!canon || (type !== "album" && type !== "playlist")) return false;
+				const nextPin = typeof forceState === "boolean" ? forceState : !isCollectionPinnedLocal(canon);
+				if (nextPin && !isCollectionSavedLocal(type, canon)) {
+					applyCollectionSavedOptimistic(type, canon, true, info);
+					syncDetailCollectionButtons(canon, { saved: true });
+					mutateCollectionLibrary(type, canon, true).catch(() => {});
+				}
+				applyCollectionPinnedOptimistic(type, canon, nextPin, info);
+				const res = await mutateCollectionPin(type, canon, nextPin, info);
+				if (res.nativeSynced) {
+					setTimeout(() => {
+						safe(() => {
+							loadLclPinned(true).then(() => {
+								safe(renderHomeShelves);
+								if (lclState.view === "library") safe(renderFullLibraryView);
+							}).catch(() => {});
+						});
+					}, 450);
+				} else if (res.limitHit && nextPin) {
+					safe(() => Spicetify.showNotification?.("Pinned in GlassCanvasLauncher (Spotify 4-pin limit reached)", false));
+				}
+				return nextPin;
+			}
+
+			async function mutateCollectionLibrary(type, uri, shouldSave) {
+				const canon = canonicalCollectionUri(uri);
+				if (!canon) throw new Error("Invalid collection URI");
+				const id = canon.split(":")[2] || "";
+				const libApi = Spicetify.Platform?.LibraryAPI;
+				const rootApi = Spicetify.Platform?.RootlistAPI;
+				let succeeded = false;
+				let lastErr = null;
+
+				if (type === "album") {
+					if (shouldSave && typeof libApi?.add === "function") {
+						try { await libApi.add({ uris: [canon] }); succeeded = true; } catch (e) { lastErr = e; }
+					} else if (!shouldSave && typeof libApi?.remove === "function") {
+						try { await libApi.remove({ uris: [canon] }); succeeded = true; } catch (e) { lastErr = e; }
+					}
+					if (!succeeded && id && Spicetify.CosmosAsync) {
+						const url = "https://api.spotify.com/v1/me/albums?ids=" + encodeURIComponent(id);
+						try {
+							if (shouldSave && typeof Spicetify.CosmosAsync.put === "function") { await Spicetify.CosmosAsync.put(url); succeeded = true; }
+							else if (!shouldSave && typeof Spicetify.CosmosAsync.del === "function") { await Spicetify.CosmosAsync.del(url); succeeded = true; }
+						} catch (e) { lastErr = e; }
+					}
+				} else if (type === "playlist") {
+					if (shouldSave && typeof libApi?.add === "function") {
+						try {
+							await libApi.add({ uris: [canon] });
+							let verified = await tryApiContains(rootApi, canon);
+							if (verified === null) verified = await tryApiContains(libApi, canon);
+							if (verified !== !shouldSave) succeeded = true;
+						} catch (e) { lastErr = e; }
+					} else if (!shouldSave && typeof libApi?.remove === "function") {
+						try {
+							await libApi.remove({ uris: [canon] });
+							let verified = await tryApiContains(rootApi, canon);
+							if (verified === null) verified = await tryApiContains(libApi, canon);
+							if (verified !== !shouldSave) succeeded = true;
+						} catch (e) { lastErr = e; }
+					}
+					if (!succeeded && rootApi) {
+						const rootAttempts = shouldSave
+							? [
+								() => rootApi.add?.([canon], { before: "start" }),
+								() => rootApi.add?.({ uris: [canon] }),
+								() => rootApi.add?.(canon),
+							]
+							: [
+								() => rootApi.remove?.([{ uri: canon }]),
+								() => rootApi.remove?.([canon]),
+								() => rootApi.remove?.({ uris: [canon] }),
+							];
+						for (const fn of rootAttempts) {
+							const hasFn = shouldSave ? typeof rootApi.add === "function" : typeof rootApi.remove === "function";
+							if (!hasFn) break;
+							try {
+								await fn();
+								succeeded = true;
+								break;
+							} catch (e) { lastErr = e; }
+						}
+					}
+					if (!succeeded && id && Spicetify.CosmosAsync) {
+						const url = "https://api.spotify.com/v1/playlists/" + encodeURIComponent(id) + "/followers";
+						try {
+							if (shouldSave && typeof Spicetify.CosmosAsync.put === "function") { await Spicetify.CosmosAsync.put(url, { public: false }); succeeded = true; }
+							else if (!shouldSave && typeof Spicetify.CosmosAsync.del === "function") { await Spicetify.CosmosAsync.del(url); succeeded = true; }
+						} catch (e) { lastErr = e; }
+					}
+				}
+
+				if (!succeeded) throw (lastErr || new Error("No library mutation method succeeded"));
+			}
+
 			async function renderDetailView(payload) {
 				pauseMotionCoverVideo(detailView.querySelector?.(".lcl-motion-cover"), true);
 				detailView.textContent = "";
@@ -13457,7 +14357,79 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				natBtn.className = "lcl-link-btn";
 				natBtn.textContent = "Open in Spotify";
 				natBtn.addEventListener("click", () => { setPortal(true); Spicetify.Platform?.History?.push?.(uriToPath(payload.uri)); });
-				acts.append(playBtn, shufBtn, natBtn);
+				if (payload.uri && (payload.type === "album" || payload.type === "playlist")) {
+					const saveCanon = canonicalCollectionUri(payload.uri);
+					const saveType = payload.type;
+					const saveBtn = document.createElement("button");
+					saveBtn.type = "button";
+					saveBtn.className = "lcl-detail-save-btn";
+					saveBtn.dataset.collectionUri = saveCanon;
+					saveBtn.dataset.collectionType = saveType;
+					let detailSaved = isCollectionSavedLocal(saveType, saveCanon);
+					let detailSaveBusy = false;
+					let detailSaveUserToggled = false;
+					const syncDetailSaveBtn = () => {
+						const label = detailSaved ? "Remove" : "Save";
+						saveBtn.classList.toggle("is-saved", detailSaved);
+						saveBtn.classList.toggle("is-unsaved", !detailSaved);
+						saveBtn.textContent = label;
+						saveBtn.setAttribute("aria-label", label);
+						saveBtn.setAttribute("aria-pressed", String(detailSaved));
+						saveBtn.title = detailSaved ? "Remove from library" : "Save to library";
+					};
+					syncDetailSaveBtn();
+					const getCurDetailInfo = () => ({
+						name: title.textContent || payload.name || (saveType === "album" ? "Album" : "Playlist"),
+						subtitle: (Array.isArray(albumArtists) && albumArtists.length)
+							? albumArtists.map((a) => a.name).filter(Boolean).join(", ")
+							: (payload.subtitle || (saveType === "album" ? "Album" : "Playlist")),
+						image: art.src || payload.image || "",
+					});
+					saveBtn.addEventListener("click", async () => {
+						if (detailSaveBusy) return;
+						detailSaveBusy = true;
+						detailSaveUserToggled = true;
+						saveBtn.disabled = true;
+						const prevSaved = detailSaved;
+						const nextSaved = !prevSaved;
+						const prevAlbums = lclState.albums.slice();
+						const prevPlaylists = lclState.playlists.slice();
+						const prevPinned = lclState.pinned.slice();
+						const info = getCurDetailInfo();
+						detailSaved = nextSaved;
+						syncDetailSaveBtn();
+						applyCollectionSavedOptimistic(saveType, saveCanon, nextSaved, info);
+						try {
+							await mutateCollectionLibrary(saveType, saveCanon, nextSaved);
+							setTimeout(() => {
+								safe(() => {
+									const p = saveType === "album" ? loadLclAlbums(true) : loadLclPlaylists(true);
+									p.then(() => loadLclPinned(true)).then(() => { safe(renderHomeShelves); safe(renderFullLibraryView); }).catch(() => {});
+								});
+							}, 450);
+						} catch {
+							detailSaved = prevSaved;
+							lclState.albums = prevAlbums;
+							lclState.playlists = prevPlaylists;
+							lclState.pinned = prevPinned;
+							syncDetailSaveBtn();
+							safe(renderHomeShelves);
+							safe(renderFullLibraryView);
+							safe(() => Spicetify.showNotification?.("Couldn't update library", true));
+						} finally {
+							detailSaveBusy = false;
+							saveBtn.disabled = false;
+						}
+					});
+					acts.append(playBtn, shufBtn, saveBtn, natBtn);
+					fetchCollectionSavedState(saveType, saveCanon).then((isSaved) => {
+						if (lclState.detailPayload !== payload || detailSaveUserToggled) return;
+						detailSaved = Boolean(isSaved);
+						syncDetailSaveBtn();
+					}).catch(() => {});
+				} else {
+					acts.append(playBtn, shufBtn, natBtn);
+				}
 				meta.append(kind, title, sub, acts);
 				header.append(artBox, meta);
 
@@ -14675,7 +15647,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			function applyNavSnapshot(snap) {
 				if (!snap) return;
 				lclState.exploreGenre = snap.view === "explore" ? (snap.exploreGenre || null) : null;
-				if (snap.view === "library" && (snap.libViewFilter === "all" || snap.libViewFilter === "playlists" || snap.libViewFilter === "albums")) {
+				if (snap.view === "library" && (snap.libViewFilter === "all" || snap.libViewFilter === "pinned" || snap.libViewFilter === "playlists" || snap.libViewFilter === "albums")) {
 					lclState.libViewFilter = snap.libViewFilter;
 				}
 				openView(snap.view, snap.payload || null, true);
@@ -14735,7 +15707,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			function openView(view, payload = null, skipHistory = false) {
 				if (!skipHistory) {
 					const prevSnap = captureNavSnapshot();
-					const nextFilter = (view === "library" && (payload?.filter === "all" || payload?.filter === "playlists" || payload?.filter === "albums"))
+					const nextFilter = (view === "library" && (payload?.filter === "all" || payload?.filter === "pinned" || payload?.filter === "playlists" || payload?.filter === "albums"))
 						? payload.filter
 						: (lclState.libViewFilter || "all");
 					const nextSnap = {
@@ -14759,7 +15731,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				detailView.hidden = view !== "detail";
 				artistView.hidden = view !== "artist";
 				if (view === "library") {
-					if (payload?.filter === "all" || payload?.filter === "playlists" || payload?.filter === "albums") {
+					if (payload?.filter === "all" || payload?.filter === "pinned" || payload?.filter === "playlists" || payload?.filter === "albums") {
 						lclState.libViewFilter = payload.filter;
 					}
 					renderFullLibraryView();
@@ -16568,6 +17540,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 
 			async function hydrateAllData() {
 				await Promise.all([loadLclPlaylists(true), loadLclAlbums(true), loadLclRecentAndTop(), loadLclUser()]);
+				await loadLclPinned(true);
 				renderHomeShelves();
 				if (lclState.view === "library") renderFullLibraryView();
 				if (lclState.spotlightOpen) renderSpotlightResults();
@@ -16815,9 +17788,20 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					queueEv.addListener("queue_update", onQueueUpdateEvent);
 				}
 				if (!libEventsBound) {
+					let pinnedSyncTimer = 0;
 					const onLibMut = () => {
 						lclState.libIndexDirty = true;
 						safe(() => scheduleAutoReindex(true));
+						if (pinnedSyncTimer) clearTimeout(pinnedSyncTimer);
+						pinnedSyncTimer = setTimeout(() => {
+							pinnedSyncTimer = 0;
+							safe(() => {
+								loadLclPinned(true).then(() => {
+									safe(renderHomeShelves);
+									if (lclState.view === "library") safe(renderFullLibraryView);
+								}).catch(() => {});
+							});
+						}, 300);
 					};
 					let boundAny = false;
 					if (Spicetify.Platform?.RootlistAPI?._events?.addListener) {
