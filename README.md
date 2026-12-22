@@ -2,6 +2,35 @@
 
 A redesigned, 100% self-contained **Soft Studio OS Launcher** for Spotify (via Spicetify), powered by the complete **GlassCanvas** engine underneath.
 
+![GlassCanvasLauncher — Soft Studio OS Home in Dark Mode](screenshots/home-dark.jpg)
+
+## Visual Showcase
+
+| Home (Dark Mode) | Home (Light Mode) |
+| :---: | :---: |
+| ![Home Dark Mode](screenshots/home-dark.jpg) | ![Home Light Mode](screenshots/home-light.jpg) |
+| *Open-Air Home hero, Up Next strip, Quick Play grid, and Playlists over an adaptive dark backdrop* | *Same Soft Studio OS layout adapted cleanly to Light mode with crisp contrast and glass depth* |
+
+| Artist Page — Editorial Dark Mode | Artist Page — Dynamic Brand Colour |
+| :---: | :---: |
+| ![Artist Page Drake Dark Mode](screenshots/artist-drake-dark.jpg) | ![Artist Page J. Cole Dark Mode](screenshots/artist-jcole-dark.jpg) |
+| *Apple Music–inspired hero with custom wordmark, world rank, monthly listeners, and Essential Albums* | *Per-artist ambient colour extraction, custom logo, quick playback actions, and curated essentials* |
+
+| Artist Page — Light Mode | Album Detail — Light Mode |
+| :---: | :---: |
+| ![Artist Page Kanye West Light Mode](screenshots/artist-kanye-light.jpg) | ![Album Detail OCTANE Light Mode](screenshots/album-light.jpg) |
+| *Light-mode editorial artist view with live Play/Pause state and floating bottom control bar* | *Clean album header, numbered tracklist, and adaptive light glass playback pill* |
+
+| Browse & Genres | Library — Saved Albums Grid |
+| :---: | :---: |
+| ![Browse and Genres](screenshots/browse-genres.jpg) | ![Library Saved Albums Grid](screenshots/library-albums.jpg) |
+| *Spotify / Library search toggle, filter pills, and colour-coded genre tile grid* | *Full-width 6-column cover grid for saved albums with floating playback bar* |
+
+| Spotlight Palette — Commands (`Ctrl+K`) | Spotlight Palette — Live Search (`Ctrl+K`) |
+| :---: | :---: |
+| ![Spotlight Palette Commands](screenshots/spotlight-commands.jpg) | ![Spotlight Palette Live Search](screenshots/spotlight-search.jpg) |
+| *Instant keyboard command launcher for views, SpicyLyrics, Queue, Theater Stage, and Settings* | *Fast parallel Spotify and library search with live track thumbnails and playlist jumps* |
+
 ## Launcher UI & Features
 - **Open-Air Home Screen:** Centered hero player with animated motion album covers (single-decoder budget), upcoming-only **Up Next** horizontal strip, **Quick Play** 3×2 true square cover grid, **Playlists** stacked list, **Saved Albums**, and **Recently Played**.
 - **Top Pill Navigation & Smart Bottom Bar:** Floating `Home / Browse / Library` pill bar, live Search capsule, circular quick-controls/settings menu, and a floating bottom playback bar that stays tucked away at the top of Home and reveals on scroll or subpages.

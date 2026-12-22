@@ -1,6 +1,7 @@
 {
 	"name": "GlassCanvasLauncher",
 	"description": "Soft Studio OS launcher redesign for Spotify built on the complete GlassCanvas engine — Open-Air Home Hero with animated motion album covers, Top Pill Bar & smart floating Bottom Bar, Persistent Side Panel (SpicyLyrics + Queue with Now Playing & Up Next), Full-Screen Cinema Theater Stage, Apple Music–inspired Artist Pages, Ctrl+K Spotlight, Playlist Picker with hover-to-remove, persistent Play/Resume continuation, Mouse Back/Forward navigation, and instant Canvas transitions.",
+	"preview": "screenshots/home-dark.jpg",
 	"readme": "README.md",
 	"usercss": "user.css",
 	"schemes": "color.ini",
