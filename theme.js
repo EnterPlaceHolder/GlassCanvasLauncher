@@ -10328,6 +10328,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		albums: [],
 		pinned: [],
 		suppressPinClickUntil: 0,
+		homeDirty: false,
+		libraryDirty: false,
+		lastRecentFetchAt: 0,
 		recentTracks: [],
 		topTracks: [],
 		lyricsCache: new Map(),
@@ -10803,6 +10806,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			if (ra !== rb) return ra - rb;
 			return 0;
 		});
+	}
+	function setCappedMap(map, key, val, max) {
+		if (!map) return;
+		if (map.has(key)) map.delete(key);
+		else if (map.size >= max) map.delete(map.keys().next().value);
+		map.set(key, val);
 	}
 
 	async function loadLclPinned(force = false) {
@@ -11306,13 +11315,22 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			topSearchInput.className = "lcl-clean-input lcl-top-search-input";
 			topSearchInput.placeholder = "Search music, artists…";
 			topSearchInput.setAttribute("aria-label", "Search music and artists");
+			const topSearchKbd = document.createElement("kbd");
+			topSearchKbd.className = "lcl-search-kbd";
+			topSearchKbd.textContent = "Ctrl K";
+			topSearchKbd.title = "Open Spotlight Palette (Ctrl+K)";
+			topSearchKbd.addEventListener("click", (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				safe(openSpotlight);
+			});
 			const topSearchClear = document.createElement("button");
 			topSearchClear.type = "button";
 			topSearchClear.className = "lcl-clear-btn";
 			topSearchClear.hidden = true;
 			topSearchClear.setAttribute("aria-label", "Clear search");
 			topSearchClear.innerHTML = LCL_ICONS.close;
-			topSearch.append(topSearchIcon, topSearchInput, topSearchClear);
+			topSearch.append(topSearchIcon, topSearchInput, topSearchKbd, topSearchClear);
 
 			const quickPill = document.createElement("button");
 			quickPill.id = "lcl-quick-pill";
@@ -11733,9 +11751,23 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 			}
 
+			let idleCacheTrimTimer = 0;
 			document.addEventListener?.("visibilitychange", () => {
 				safe(syncActiveMotionCovers);
-				if (document.hidden) safe(() => recordCurrentCollectionProgress(true));
+				if (document.hidden) {
+					safe(() => recordCurrentCollectionProgress(true));
+					if (idleCacheTrimTimer) clearTimeout(idleCacheTrimTimer);
+					idleCacheTrimTimer = setTimeout(() => {
+						idleCacheTrimTimer = 0;
+						if (!document.hidden) return;
+						lclState.playlistTrackCache.clear();
+						lclState.genreCache.clear();
+						lclState.spotlightCache.clear();
+					}, 60000);
+				} else if (idleCacheTrimTimer) {
+					clearTimeout(idleCacheTrimTimer);
+					idleCacheTrimTimer = 0;
+				}
 			});
 			window.addEventListener?.("beforeunload", () => safe(() => recordCurrentCollectionProgress(true)));
 
@@ -12410,16 +12442,25 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 
 			function pad2(n) { return String(n).padStart(2, "0"); }
 
-			function renderHomeShelves() {
-				// Update top-right circular Profile avatar if loaded
-				if (lclState.userProfile?.image) {
-					profileImg.src = lclState.userProfile.image;
-					profileImg.hidden = false;
-					profileFallback.hidden = true;
+			function requestHomeShelvesRender() {
+				if (lclState.view === "home") {
+					lclState.homeDirty = false;
+					renderHomeShelves();
+				} else {
+					lclState.homeDirty = true;
 				}
+			}
 
-				renderHomeUpNext();
+			function requestLibraryRender() {
+				if (lclState.view === "library") {
+					lclState.libraryDirty = false;
+					renderFullLibraryView();
+				} else {
+					lclState.libraryDirty = true;
+				}
+			}
 
+			function renderHomePinned() {
 				// Pinned Albums & Playlists (integrated directly from Spotify, drag-to-reorder synced with Library)
 				pinnedGrid.textContent = "";
 				const pinItems = lclState.pinned.slice(0, 8);
@@ -12469,6 +12510,37 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 				pinnedCard.hidden = pinItems.length === 0;
 				attachPinnedDragReorder(pinnedGrid, ".lcl-pin-tile.is-pin-draggable", "tile");
+				syncCollectionPlayButtons();
+			}
+
+			function renderHomeRecentlyPlayed() {
+				recRow.textContent = "";
+				const curUri = currentItem()?.uri || "";
+				for (const tr of lclState.recentTracks.slice(0, 10)) {
+					recRow.appendChild(makeCoverCard({
+						title: tr.name,
+						subtitle: tr.artist,
+						image: tr.image,
+						trackUri: tr.uri,
+						active: Boolean(curUri && tr.uri === curUri),
+						onOpen: () => Spicetify.Player?.playUri?.(tr.uri),
+						onPlay: () => Spicetify.Player?.playUri?.(tr.uri),
+					}));
+				}
+				recShelf.hidden = lclState.recentTracks.length === 0;
+			}
+
+			function renderHomeShelves() {
+				lclState.homeDirty = false;
+				// Update top-right circular Profile avatar if loaded
+				if (lclState.userProfile?.image) {
+					profileImg.src = lclState.userProfile.image;
+					profileImg.hidden = false;
+					profileFallback.hidden = true;
+				}
+
+				renderHomeUpNext();
+				renderHomePinned();
 
 				// Quick Play: 3x2 true 1:1 square cover tiles (zero cropping, zero Liked Songs)
 				jumpGrid.textContent = "";
@@ -12566,20 +12638,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				albShelf.hidden = lclState.albums.length === 0;
 
 				// Recently Played
-				recRow.textContent = "";
-				const curUri = currentItem()?.uri || "";
-				for (const tr of lclState.recentTracks.slice(0, 10)) {
-					recRow.appendChild(makeCoverCard({
-						title: tr.name,
-						subtitle: tr.artist,
-						image: tr.image,
-						trackUri: tr.uri,
-						active: Boolean(curUri && tr.uri === curUri),
-						onOpen: () => Spicetify.Player?.playUri?.(tr.uri),
-						onPlay: () => Spicetify.Player?.playUri?.(tr.uri),
-					}));
-				}
-				recShelf.hidden = lclState.recentTracks.length === 0;
+				renderHomeRecentlyPlayed();
 				syncCollectionPlayButtons();
 			}
 
@@ -13390,7 +13449,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					if (gRes.artists?.length) result.sections.push({ title: `${genre.name} Artists`, items: gRes.artists.map((a) => ({ ...a, type: "artist" })) });
 					if (gRes.albums?.length) result.sections.push({ title: `${genre.name} Albums`, items: gRes.albums.map((a) => ({ ...a, type: "album" })) });
 				}
-				if (result.sections.length) lclState.genreCache.set(cacheKey, result);
+				if (result.sections.length) setCappedMap(lclState.genreCache, cacheKey, result, 20);
 				return result;
 			}
 
@@ -13407,6 +13466,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				expInput.value = "";
 				topSearchInput.value = "";
 				topSearchClear.hidden = true;
+				topSearchKbd.hidden = false;
 				lclState.exploreQuery = "";
 				expClear.hidden = true;
 				syncBackButton();
@@ -13697,6 +13757,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				const v = topSearchInput.value;
 				expInput.value = v;
 				topSearchClear.hidden = !v.length;
+				topSearchKbd.hidden = Boolean(v.length);
 				expClear.hidden = !v.length;
 				if (lclState.view !== "explore") openView("explore");
 				if (v.trim().length > 0 && lclState.exploreGenre) {
@@ -13722,6 +13783,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				topSearchInput.value = "";
 				expInput.value = "";
 				topSearchClear.hidden = true;
+				topSearchKbd.hidden = false;
 				expClear.hidden = true;
 				lclState.exploreQuery = "";
 				runExploreSearch("");
@@ -13731,6 +13793,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			expInput.addEventListener("input", () => {
 				topSearchInput.value = expInput.value;
 				topSearchClear.hidden = !expInput.value.length;
+				topSearchKbd.hidden = Boolean(expInput.value.length);
 				if (expInput.value.trim().length > 0 && lclState.exploreGenre) {
 					lclState.exploreGenre = null;
 					syncBackButton();
@@ -13865,8 +13928,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						writeCustomPins({ added: nextAdded, removed: custom.removed });
 					}
 				}
-				safe(renderHomeShelves);
-				safe(renderFullLibraryView);
+				safe(renderHomePinned);
+				safe(requestHomeShelvesRender);
+				safe(requestLibraryRender);
 				lclState.libIndexDirty = true;
 				safe(() => scheduleAutoReindex(true));
 			}
@@ -13917,8 +13981,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				for (const item of arr) {
 					if (canonicalCollectionUri(item?.uri) === canon) item.pinned = Boolean(pinned);
 				}
-				safe(renderHomeShelves);
-				safe(renderFullLibraryView);
+				safe(renderHomePinned);
+				safe(requestLibraryRender);
 			}
 
 			function commitPinnedReorder(newSubsetUris) {
@@ -13947,8 +14011,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				for (let k = 0; k < slots.length; k++) next[slots[k]] = replacement[k];
 				lclState.pinned = next;
 				writePinnedOrder(next.map((x) => canonicalCollectionUri(x?.uri)).filter(Boolean));
-				safe(renderHomeShelves);
-				safe(renderFullLibraryView);
+				safe(renderHomePinned);
+				safe(requestLibraryRender);
 			}
 
 			function attachPinnedDragReorder(gridEl, itemSelector, variant) {
@@ -14115,8 +14179,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							if (!active) return;
 							lclState.suppressPinClickUntil = Date.now() + 220;
 							resetVisuals();
-							safe(renderHomeShelves);
-							safe(renderFullLibraryView);
+							safe(renderHomePinned);
+							safe(requestLibraryRender);
 						};
 
 						const onKeyDown = (ev) => {
@@ -14404,7 +14468,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							setTimeout(() => {
 								safe(() => {
 									const p = saveType === "album" ? loadLclAlbums(true) : loadLclPlaylists(true);
-									p.then(() => loadLclPinned(true)).then(() => { safe(renderHomeShelves); safe(renderFullLibraryView); }).catch(() => {});
+									p.then(() => loadLclPinned(true)).then(() => { safe(renderHomePinned); safe(requestHomeShelvesRender); safe(requestLibraryRender); }).catch(() => {});
 								});
 							}, 450);
 						} catch {
@@ -14413,8 +14477,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							lclState.playlists = prevPlaylists;
 							lclState.pinned = prevPinned;
 							syncDetailSaveBtn();
-							safe(renderHomeShelves);
-							safe(renderFullLibraryView);
+							safe(renderHomePinned);
+							safe(requestHomeShelvesRender);
+							safe(requestLibraryRender);
 							safe(() => Spicetify.showNotification?.("Couldn't update library", true));
 						} finally {
 							detailSaveBusy = false;
@@ -14657,7 +14722,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				const rawUri = String(artist?.uri || "");
 				const rawName = String(artist?.name || "").trim();
 				if (rawUri.startsWith("spotify:artist:")) {
-					if (rawName) lclState.artistNameUriCache.set(rawName.toLowerCase(), { uri: rawUri, name: rawName, image: artist?.image || "" });
+					if (rawName) setCappedMap(lclState.artistNameUriCache, rawName.toLowerCase(), { uri: rawUri, name: rawName, image: artist?.image || "" }, 300);
 					openView("artist", { uri: rawUri, name: rawName || "Artist", image: artist?.image || "" });
 					return;
 				}
@@ -14673,7 +14738,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				);
 				if (localHit) {
 					const payload = { uri: localHit.uri, name: localHit.name, image: localHit.image || "" };
-					lclState.artistNameUriCache.set(key, payload);
+					setCappedMap(lclState.artistNameUriCache, key, payload, 300);
 					openView("artist", payload);
 					return;
 				}
@@ -14701,7 +14766,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					} catch {}
 				}
 				if (resolved) {
-					lclState.artistNameUriCache.set(key, resolved);
+					setCappedMap(lclState.artistNameUriCache, key, resolved, 300);
 					openView("artist", resolved);
 				}
 			}
@@ -15581,9 +15646,11 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			}
 
 			function syncBottomBarVisibility() {
+				const wasVisible = bottomDock.dataset.visible === "1";
 				const showBar = lclState.view !== "home" || (osStage.scrollTop || 0) >= 260;
 				bottomDock.dataset.visible = showBar ? "1" : "0";
 				hudTop.classList.toggle("is-scrolled", (osStage.scrollTop || 0) > 24);
+				if (showBar && !wasVisible) safe(() => syncProgress(true));
 			}
 
 			osStage.addEventListener("scroll", syncBottomBarVisibility, { passive: true });
@@ -15730,10 +15797,21 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				exploreView.hidden = view !== "explore";
 				detailView.hidden = view !== "detail";
 				artistView.hidden = view !== "artist";
+				topSearch.hidden = (view === "explore");
+				if (view !== "explore") {
+					topSearchInput.value = "";
+					topSearchClear.hidden = true;
+					topSearchKbd.hidden = false;
+				}
+				if (view === "home" && lclState.homeDirty) {
+					lclState.homeDirty = false;
+					safe(renderHomeShelves);
+				}
 				if (view === "library") {
 					if (payload?.filter === "all" || payload?.filter === "pinned" || payload?.filter === "playlists" || payload?.filter === "albums") {
 						lclState.libViewFilter = payload.filter;
 					}
+					lclState.libraryDirty = false;
 					renderFullLibraryView();
 					if (!lclState.playlists.length && !lclState.albums.length) safe(hydrateAllData);
 				}
@@ -15749,6 +15827,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				syncBackButton();
 				syncDockActive();
 				syncBottomBarVisibility();
+				safe(() => syncProgress(true));
 				safe(keepCanvasAliveOverLauncher);
 				safe(syncActiveMotionCovers);
 			}
@@ -16050,6 +16129,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			let spicyRetryTimer = 0;
 			let spicyFallbackTimer = 0;
 			let spicyWakeObserver = null;
+			let spicyObserverTimeout = 0;
 			let spicyBackdropObserver = null;
 			let spicyPrewarmTimer = 0;
 			let spicyPrewarmAttempts = 0;
@@ -16192,6 +16272,10 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				if (spicyWakeObserver) {
 					try { spicyWakeObserver.disconnect(); } catch {}
 					spicyWakeObserver = null;
+				}
+				if (spicyObserverTimeout) {
+					clearTimeout(spicyObserverTimeout);
+					spicyObserverTimeout = 0;
 				}
 			}
 
@@ -16344,10 +16428,20 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 								}
 							}
 							if (findSpicyLyricsPage()) {
-								if (mountSpicyLyricsIfAvailable(targetPane)) syncTimers();
+								if (mountSpicyLyricsIfAvailable(targetPane)) {
+									clearSpicyRetry();
+									syncTimers();
+								}
 							}
 						});
 						spicyWakeObserver.observe(document.body, { childList: true, subtree: true });
+						spicyObserverTimeout = setTimeout(() => {
+							if (spicyWakeObserver) {
+								try { spicyWakeObserver.disconnect(); } catch {}
+								spicyWakeObserver = null;
+							}
+							spicyObserverTimeout = 0;
+						}, 6000);
 					} catch {
 						spicyWakeObserver = null;
 					}
@@ -16812,7 +16906,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						}
 					} catch {}
 				}
-				lclState.playlistTrackCache.set(plUri, entry);
+				setCappedMap(lclState.playlistTrackCache, plUri, entry, 40);
 				return entry;
 			}
 
@@ -16856,7 +16950,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					}
 					if (ok) {
 						let set = lclState.addedTrackMap.get(track.uri);
-						if (!set) { set = new Set(); lclState.addedTrackMap.set(track.uri, set); }
+						if (!set) { set = new Set(); setCappedMap(lclState.addedTrackMap, track.uri, set, 150); }
 						set.add(playlist.uri);
 						const cached = lclState.playlistTrackCache.get(playlist.uri);
 						if (cached) {
@@ -17365,29 +17459,52 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				safe(() => syncArtistPlayButton(info.playing));
 				safe(() => syncCollectionPlayButtons(info.playing));
 				safe(syncActiveMotionCovers);
-				syncProgress();
+				syncProgress(true);
 			}
 
-			function syncProgress() {
+			let lastProgCur = "";
+			let lastProgDur = "";
+			let lastProgRem = "";
+			let lastProgPct = "";
+			function syncProgress(force = false) {
 				const cur = safePlayer(() => Spicetify.Player.getProgress(), 0);
 				const dur = safePlayer(() => Spicetify.Player.getDuration(), 0);
 				const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
+				const pctStr = pct.toFixed(2);
 				const curStr = formatMs(cur);
 				const durStr = formatMs(dur);
-				pMiniProgBar.style.width = `${pct.toFixed(2)}%`;
-				pCur.textContent = curStr;
-				pDur.textContent = durStr;
-				heroCur.textContent = curStr;
-				heroDur.textContent = durStr;
-				if (!lclState.scrubbingHero) {
-					heroScrub.value = String(Math.round(pct * 10));
-					setRangeFill(heroScrub, pct);
+				const showBar = force || bottomDock.dataset.visible === "1";
+				const showHero = force || (lclState.view === "home" && !lclState.theaterOpen);
+				const showTheater = force || lclState.theaterOpen;
+				const pctChanged = force || pctStr !== lastProgPct;
+				const curChanged = force || curStr !== lastProgCur;
+				const durChanged = force || durStr !== lastProgDur;
+				if (showBar) {
+					if (pctChanged) pMiniProgBar.style.width = pctStr + "%";
+					if (curChanged) pCur.textContent = curStr;
+					if (durChanged) pDur.textContent = durStr;
 				}
-				thCur.textContent = curStr;
-				thRem.textContent = dur > 0 ? `-${formatMs(Math.max(0, dur - cur))}` : "-0:00";
-				if (!lclState.scrubbingTheater) {
-					thScrub.value = String(Math.round(pct * 10));
-					setRangeFill(thScrub, pct);
+				if (showHero) {
+					if (curChanged) heroCur.textContent = curStr;
+					if (durChanged) heroDur.textContent = durStr;
+					if (pctChanged && !lclState.scrubbingHero) {
+						heroScrub.value = String(Math.round(pct * 10));
+						setRangeFill(heroScrub, pct);
+					}
+				}
+				if (showTheater) {
+					const remStr = dur > 0 ? "-" + formatMs(Math.max(0, dur - cur)) : "-0:00";
+					if (curChanged) thCur.textContent = curStr;
+					if (force || remStr !== lastProgRem) { thRem.textContent = remStr; lastProgRem = remStr; }
+					if (pctChanged && !lclState.scrubbingTheater) {
+						thScrub.value = String(Math.round(pct * 10));
+						setRangeFill(thScrub, pct);
+					}
+				}
+				if (showBar || showHero || showTheater) {
+					lastProgCur = curStr;
+					lastProgDur = durStr;
+					lastProgPct = pctStr;
 				}
 			}
 
@@ -17421,6 +17538,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					setQuickOpen(false);
 					setNpTab(lclState.npTab, true);
 					syncAllPlayback();
+					safe(() => syncProgress(true));
 					keepCanvasAliveOverLauncher();
 					resetStageIdle();
 				} else {
@@ -17541,8 +17659,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			async function hydrateAllData() {
 				await Promise.all([loadLclPlaylists(true), loadLclAlbums(true), loadLclRecentAndTop(), loadLclUser()]);
 				await loadLclPinned(true);
-				renderHomeShelves();
-				if (lclState.view === "library") renderFullLibraryView();
+				requestHomeShelvesRender();
+				requestLibraryRender();
 				if (lclState.spotlightOpen) renderSpotlightResults();
 				if (!lclState.libIndex || lclState.libIndexDirty) scheduleAutoReindex(Boolean(lclState.libIndexDirty));
 			}
@@ -17747,7 +17865,10 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						safe(syncActiveLyricsHost);
 					}
 				}, 120);
-				safe(() => loadLclRecentAndTop().then(renderHomeShelves));
+				if (Date.now() - (lclState.lastRecentFetchAt || 0) >= 15000) {
+					lclState.lastRecentFetchAt = Date.now();
+					safe(() => loadLclRecentAndTop().then(() => { safe(renderHomeRecentlyPlayed); }));
+				}
 				setTimeout(() => safe(prefetchCurrentArtists), 150);
 			});
 			Spicetify.Player?.addEventListener?.("onplaypause", () => {
@@ -17797,8 +17918,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							pinnedSyncTimer = 0;
 							safe(() => {
 								loadLclPinned(true).then(() => {
-									safe(renderHomeShelves);
-									if (lclState.view === "library") safe(renderFullLibraryView);
+									safe(renderHomePinned);
+									safe(requestLibraryRender);
 								}).catch(() => {});
 							});
 						}, 300);
