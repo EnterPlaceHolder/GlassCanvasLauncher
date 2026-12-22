@@ -10338,6 +10338,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		liveQueue: [],
 		queueHydrated: false,
 		viewForward: [],
+		lastNavSource: "",
+		browserHistoryId: 0,
 		pickerOpen: false,
 		pickerTrack: null,
 		addedTrackMap: new Map(),
@@ -10987,6 +10989,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				sideTab: lclState.sideTab,
 				stageIdle: lclState.stageIdle,
 				spicyLyrics: { ...lclState.activeLyricsMeta, installed: isSpicyLyricsInstalled() },
+				nav: { history: lclState.viewHistory.length, forward: lclState.viewForward.length, lastSource: lclState.lastNavSource, browserHistoryId: lclState.browserHistoryId },
 				spotlightOpen: lclState.spotlightOpen,
 				quickOpen: lclState.quickOpen,
 			},
@@ -13059,6 +13062,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					lclState.viewHistory.push(captureNavSnapshot());
 					if (lclState.viewHistory.length > 40) lclState.viewHistory.shift();
 					lclState.viewForward.length = 0;
+					pushBrowserHistoryStep();
 				}
 				lclState.exploreGenre = genre || null;
 				expInput.value = "";
@@ -14612,6 +14616,44 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 
 			osStage.addEventListener("scroll", syncBottomBarVisibility, { passive: true });
 
+			let lastNavTriggerAt = 0;
+			let lastNavTriggerDir = 0;
+			let ignorePopstateUntil = 0;
+			let browserHistoryReady = false;
+
+			function initBrowserHistoryAnchor() {
+				if (browserHistoryReady) return;
+				try {
+					if (typeof window.history?.replaceState === "function") {
+						const curState = (window.history.state && typeof window.history.state === "object") ? window.history.state : {};
+						window.history.replaceState({ ...curState, __lclNavId: lclState.browserHistoryId }, "");
+						browserHistoryReady = true;
+					}
+				} catch {}
+			}
+
+			function pushBrowserHistoryStep() {
+				if (!browserHistoryReady || typeof window.history?.pushState !== "function") return;
+				lclState.browserHistoryId++;
+				try {
+					window.history.pushState({ __lclNavId: lclState.browserHistoryId }, "");
+				} catch {}
+			}
+
+			function triggerNavDirection(dir, source = "dom", fromPopstate = false) {
+				const now = Date.now();
+				if (dir === lastNavTriggerDir && now - lastNavTriggerAt < 180 && source !== lclState.lastNavSource) {
+					return false;
+				}
+				if (dir === lastNavTriggerDir && now - lastNavTriggerAt < 25) {
+					return false;
+				}
+				lastNavTriggerAt = now;
+				lastNavTriggerDir = dir;
+				lclState.lastNavSource = source;
+				return dir < 0 ? navigateBack(fromPopstate) : navigateForward(fromPopstate);
+			}
+
 			function captureNavSnapshot() {
 				return {
 					view: lclState.view,
@@ -14644,40 +14686,49 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				syncBottomBarVisibility();
 			}
 
-			function navigateBack() {
+			function navigateBack(fromPopstate = false) {
 				if (lclState.pickerOpen) { closePlaylistPicker(); return true; }
 				if (lclState.spotlightOpen) { closeSpotlight(); return true; }
 				if (lclState.quickOpen) { setQuickOpen(false); return true; }
 				if (lclState.theaterOpen) { toggleTheater(false); return true; }
+				let moved = false;
 				if (lclState.viewHistory.length > 0) {
 					lclState.viewForward.push(captureNavSnapshot());
 					if (lclState.viewForward.length > 40) lclState.viewForward.shift();
 					const prev = lclState.viewHistory.pop();
 					applyNavSnapshot(prev);
-					return true;
-				}
-				if (lclState.view === "explore" && lclState.exploreGenre) {
+					moved = true;
+				} else if (lclState.view === "explore" && lclState.exploreGenre) {
 					lclState.viewForward.push(captureNavSnapshot());
 					if (lclState.viewForward.length > 40) lclState.viewForward.shift();
 					selectExploreGenre(null, true);
-					return true;
-				}
-				if (lclState.view !== "home") {
+					moved = true;
+				} else if (lclState.view !== "home") {
 					lclState.viewForward.push(captureNavSnapshot());
 					if (lclState.viewForward.length > 40) lclState.viewForward.shift();
 					openView("home", null, true);
-					return true;
+					moved = true;
 				}
-				return false;
+				if (moved && !fromPopstate && browserHistoryReady && lclState.browserHistoryId > 0 && typeof window.history?.back === "function") {
+					lclState.browserHistoryId--;
+					ignorePopstateUntil = Date.now() + 260;
+					safe(() => window.history.back());
+				}
+				return moved;
 			}
 
-			function navigateForward() {
+			function navigateForward(fromPopstate = false) {
 				if (lclState.pickerOpen || lclState.spotlightOpen || lclState.theaterOpen) return false;
 				if (!lclState.viewForward.length) return false;
 				lclState.viewHistory.push(captureNavSnapshot());
 				if (lclState.viewHistory.length > 40) lclState.viewHistory.shift();
 				const next = lclState.viewForward.pop();
 				applyNavSnapshot(next);
+				if (!fromPopstate && browserHistoryReady && typeof window.history?.forward === "function") {
+					lclState.browserHistoryId++;
+					ignorePopstateUntil = Date.now() + 260;
+					safe(() => window.history.forward());
+				}
 				return true;
 			}
 
@@ -14697,6 +14748,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						lclState.viewHistory.push(prevSnap);
 						if (lclState.viewHistory.length > 40) lclState.viewHistory.shift();
 						lclState.viewForward.length = 0;
+						pushBrowserHistoryStep();
 					}
 				}
 				lclState.view = view;
@@ -16547,18 +16599,20 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				if (e.key === " " && lclState.theaterOpen && !typing) { e.preventDefault(); safe(() => Spicetify.Player?.togglePlay?.()); return; }
 				if (lclState.theaterOpen) resetStageIdle();
 				const targetTyping = Boolean(e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable));
-				if (!lclState.portal && (e.key === "BrowserBack" || (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft" && !typing && !targetTyping))) {
+				const isBackKey = e.key === "BrowserBack" || e.code === "BrowserBack" || e.key === "GoBack" || e.keyCode === 166 || (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft" && !typing && !targetTyping);
+				const isFwdKey = e.key === "BrowserForward" || e.code === "BrowserForward" || e.key === "GoForward" || e.keyCode === 167 || (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight" && !typing && !targetTyping);
+				if (!lclState.portal && isBackKey) {
 					e.preventDefault();
 					e.stopPropagation();
 					e.stopImmediatePropagation?.();
-					safe(navigateBack);
+					safe(() => triggerNavDirection(-1, "keydown", false));
 					return;
 				}
-				if (!lclState.portal && (e.key === "BrowserForward" || (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight" && !typing && !targetTyping))) {
+				if (!lclState.portal && isFwdKey) {
 					e.preventDefault();
 					e.stopPropagation();
 					e.stopImmediatePropagation?.();
-					safe(navigateForward);
+					safe(() => triggerNavDirection(1, "keydown", false));
 					return;
 				}
 				if (e.key === "Escape") {
@@ -16570,24 +16624,42 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 			}, true);
 
-			// Capture-phase Mouse Side Buttons (Button 3 = Back, Button 4 = Forward)
-			// Intercepts before Spotify's own document bubble listener so the hidden native page never shifts behind Soft Studio!
-			const onMouseNavSuppress = (e) => {
-				if (lclState.portal || (e.button !== 3 && e.button !== 4)) return;
-				e.preventDefault();
-				e.stopPropagation();
-				e.stopImmediatePropagation?.();
+			// Universal Back / Forward Mouse & CEF Handlers (all 5 Windows channels)
+			// 1. Capture-phase DOM mouse & pointer events (buttons 3/4 & bitmask 8/16) — fires immediately on first event
+			//    and suppresses follow-up events so Spotify's document bubble listener never shifts the hidden page.
+			const detectMouseNavDir = (e) => {
+				if (!e) return 0;
+				if (e.button === 3) return -1;
+				if (e.button === 4) return 1;
+				if ((e.type === "mousedown" || e.type === "pointerdown") && typeof e.buttons === "number") {
+					if (e.buttons & 8) return -1;
+					if (e.buttons & 16) return 1;
+				}
+				return 0;
 			};
-			window.addEventListener("mousedown", onMouseNavSuppress, true);
-			window.addEventListener("auxclick", onMouseNavSuppress, true);
-			window.addEventListener("mouseup", (e) => {
-				if (lclState.portal || (e.button !== 3 && e.button !== 4)) return;
+			const onMouseNavEvent = (e) => {
+				if (lclState.portal) return;
+				const dir = detectMouseNavDir(e);
+				if (!dir) return;
 				e.preventDefault();
 				e.stopPropagation();
 				e.stopImmediatePropagation?.();
-				if (e.button === 3) safe(navigateBack);
-				else if (e.button === 4) safe(navigateForward);
-			}, true);
+				safe(() => triggerNavDirection(dir, e.type, false));
+			};
+			for (const evType of ["mousedown", "pointerdown", "mouseup", "pointerup", "auxclick"]) {
+				window.addEventListener(evType, onMouseNavEvent, true);
+			}
+			// 2. Native CEF WM_APPCOMMAND / browser history popstate sync
+			initBrowserHistoryAnchor();
+			window.addEventListener("popstate", (e) => {
+				if (lclState.portal || Date.now() < ignorePopstateUntil) return;
+				const stId = e?.state?.__lclNavId;
+				if (typeof stId === "number" && stId !== lclState.browserHistoryId) {
+					const dir = stId < lclState.browserHistoryId ? -1 : 1;
+					lclState.browserHistoryId = stId;
+					safe(() => triggerNavDirection(dir, "popstate", true));
+				}
+			});
 
 			function applyQueueSnapshot(rawQueue) {
 				lclState.liveQueue = extractQueueList(rawQueue);
@@ -16760,8 +16832,43 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 				if (historyBound || !Spicetify.Platform?.History?.listen) return false;
 				historyBound = true;
-				Spicetify.Platform.History.listen((loc) => { if (isPortalPath(loc?.pathname)) setPortal(true); });
-				if (isPortalPath(Spicetify.Platform?.History?.location?.pathname)) setPortal(true);
+				initBrowserHistoryAnchor();
+				const hist = Spicetify.Platform.History;
+				if (!hist.__lclNavWrapped) {
+					hist.__lclNavWrapped = true;
+					const origGo = typeof hist.go === "function" ? hist.go.bind(hist) : null;
+					const origGoBack = typeof hist.goBack === "function" ? hist.goBack.bind(hist) : null;
+					const origGoForward = typeof hist.goForward === "function" ? hist.goForward.bind(hist) : null;
+					if (origGo) {
+						hist.go = (delta) => {
+							if (!lclState.portal && !lclState.internalHistoryNav && typeof delta === "number" && delta !== 0) {
+								safe(() => triggerNavDirection(delta < 0 ? -1 : 1, "history.go", false));
+								return;
+							}
+							return origGo(delta);
+						};
+					}
+					if (origGoBack) {
+						hist.goBack = () => {
+							if (!lclState.portal && !lclState.internalHistoryNav) {
+								safe(() => triggerNavDirection(-1, "history.goBack", false));
+								return;
+							}
+							return origGoBack();
+						};
+					}
+					if (origGoForward) {
+						hist.goForward = () => {
+							if (!lclState.portal && !lclState.internalHistoryNav) {
+								safe(() => triggerNavDirection(1, "history.goForward", false));
+								return;
+							}
+							return origGoForward();
+						};
+					}
+				}
+				hist.listen((loc) => { if (isPortalPath(loc?.pathname)) setPortal(true); });
+				if (isPortalPath(hist.location?.pathname)) setPortal(true);
 				return true;
 			};
 
