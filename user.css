@@ -1,6 +1,6 @@
 /* =============================================================================
-   LiquidMusic — Spicetify theme inspired by iOS 27 & Apple Music
-   Design: docs/2026-09-29-liquidmusic-design.md
+   GlassCanvas — Spicetify theme inspired by iOS 27 & Apple Music
+   Design: docs/2026-09-29-glasscanvas-design.md
    1 Tokens · 2 Typography · 3 Materials & backdrop · 4 Layout (fragile)
    5 Player pill (fragile) · 6 Components · 7 Menus & overlays · 8 Pages
    9 Motion · 10 Accessibility
@@ -91,7 +91,7 @@
 	--lm-art-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
 }
 
-/* Encore (Spotify's design system) tokens → LiquidMusic tokens: one control point for most components */
+/* Encore (Spotify's design system) tokens → GlassCanvas tokens: one control point for most components */
 :root.encore-dark-theme,
 :root .encore-dark-theme,
 :root .encore-base-set,
@@ -206,7 +206,7 @@ body {
 	opacity: 1;
 	transform: scale(1.3);
 }
-/* Kawarp (WebGL) draws the backdrop when it is picked in the profile menu (LiquidMusic background) and theme.js
+/* Kawarp (WebGL) draws the backdrop when it is picked in the profile menu (GlassCanvas background) and theme.js
    could load it; otherwise, and by default, the blurred layers above do */
 .lm-backdrop-canvas {
 	position: absolute;
@@ -230,7 +230,7 @@ html:not([data-lm-theme="light"]) #lm-backdrop.lm-kawarp::after {
 	display: none;
 }
 
-/* Clear panels (LiquidMusic panels → clear, in the profile menu; frosted glass is the default): the large panels
+/* Clear panels (GlassCanvas panels → clear, in the profile menu; frosted glass is the default): the large panels
    are clear like Spicy Lyrics' Now Playing card, and the backdrop shows through them as it is, with no tint or
    blur of their own (theme.js measures the accent against it). It takes that card's grade instead of the scrim:
    darkened in dark mode, and on the light scheme its mirror, as vivid but lifted toward white (each channel
@@ -3789,7 +3789,7 @@ html:not([data-lm-theme="light"]) #lm-backdrop.lm-vivy-active::after {
 	}
 }
 
-/* Full-width Performance profile bar at the top of LiquidMusic Settings */
+/* Full-width Performance profile bar at the top of GlassCanvas Settings */
 .lm-settings[hidden],
 .lm-custom-page[hidden] {
 	display: none !important;

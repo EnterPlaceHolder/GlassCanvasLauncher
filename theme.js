@@ -1,4 +1,4 @@
-// LiquidMusic — theme.js
+// GlassCanvas — theme.js
 // 1. Light/dark mode (auto follows Windows)  2. Blurred artwork backdrop  3. Accent colour from the album art.
 // The colour helpers below are pure and unit-tested (tests/color.test.js); the runtime only runs inside Spotify.
 // Kawarp 1.3.1 (https://github.com/better-lyrics/kawarp, MIT licence, (c) Better Lyrics), bundled as is so the theme
@@ -197,7 +197,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	return __lmK.Kawarp;
 })();
 
-(function liquidMusic() {
+(function glassCanvas() {
 	"use strict";
 
 	const FALLBACK_ACCENT = { r: 250, g: 45, b: 72 }; // Apple Music red #FA2D48
@@ -927,8 +927,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	// ------------------------------------------------------------------ runtime (Spotify only)
 
 	// Loaded twice (e.g. re-injected)? Keep the first instance: a second one would duplicate every listener.
-	if (window.LiquidMusic) return;
-	window.LiquidMusic = {};
+	if (window.GlassCanvas) return;
+	window.GlassCanvas = {};
 
 	// The theme's typeface. Added as a non-blocking <link> (an @import in user.css delayed the stylesheet and
 	// tipped Spicetify's startup race into crashing Spotify).
@@ -1299,11 +1299,11 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	}
 	safe(watchStuckListHeaders);
 
-	// After a Spotify update, LiquidMusic.hooks() in the DevTools console lists the names the theme styles that are
+	// After a Spotify update, GlassCanvas.hooks() in the DevTools console lists the names the theme styles that are
 	// missing from the current page, i.e. what broke. Some only exist on some pages (track rows on playlists,
 	// cards on home) or with the right panel open: check a few pages.
 	const PAGE_SPECIFIC = /^(main-entityHeader|main-trackList|main-topBar|main-actionBar|playlist-|main-card|main-nowPlayingView-(canvas|aboutArtist))/;
-	window.LiquidMusic.hooks = () => {
+	window.GlassCanvas.hooks = () => {
 		const missing = missingClassNames(CLASS_HOOKS, (name) => !!document.querySelector("." + CSS.escape(name)));
 		// The [data-npv-root] Now Playing panel has no counterpart for some of the other panel's names
 		const npvRootNames = document.querySelector("[data-npv-root]") ? new Set(NPV_ROOT_HOOKS.map(([name]) => name)) : null;
@@ -1316,7 +1316,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			// Page headers, track lists, cards, Canvas…: only a problem on a page (or Now Playing panel) that shows them
 			notOnThisPage: missing.filter((name) => !expected(name)),
 		};
-		console.info("[LiquidMusic]", report.missing.length ? `${report.missing.length} names missing` : "nothing missing", report);
+		console.info("[GlassCanvas]", report.missing.length ? `${report.missing.length} names missing` : "nothing missing", report);
 		return report;
 	};
 
@@ -6944,7 +6944,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	}
 
 	// Moving Canvas video can swing brighter (in dark mode) or darker (in light mode) than the album cover's average:
-	// combine with a dim-adjusted estimate so LiquidMusic's adaptSurfaces() keeps secondary text legible.
+	// combine with a dim-adjusted estimate so GlassCanvas's adaptSurfaces() keeps secondary text legible.
 	function canvasSurfaceArtwork(artwork, mode) {
 		const dim = canvasDim();
 		if (mode === "light") {
@@ -8530,7 +8530,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	}
 
 	// Applies vivy's exact Picture filter (brightness, SVG gamma contrast, saturation, screen transparency)
-	// combined with LiquidMusic's separate Background Darkness on the background visualizer canvas.
+	// combined with GlassCanvas's separate Background Darkness on the background visualizer canvas.
 	function applyVivyCanvasPictureFilter(canvas, dim) {
 		if (!canvas) return;
 		const pic = readVivyPicture();
@@ -8618,7 +8618,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	}
 
 	function setVivyDim(dim) {
-		// Darkness is strictly separate for LiquidMusic's background — never writes to vivy:behind-lyrics.
+		// Darkness is strictly separate for GlassCanvas's background — never writes to vivy:behind-lyrics.
 		const clamped = clampVivyDim(dim, profileDefault("vivyDim"));
 		setActivePerfPref("vivyDim", clamped);
 		writeVivyBgPrefs({ dim: clamped });
@@ -8627,7 +8627,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	}
 
 	function resetVisualizerSettings() {
-		// Resets LiquidMusic's own background darkness without wiping shared vivy knobs/colours/picture.
+		// Resets GlassCanvas's own background darkness without wiping shared vivy knobs/colours/picture.
 		const defDim = profileDefault("vivyDim");
 		setActivePerfPref("vivyDim", defDim);
 		writeVivyBgPrefs({ on: false, preset: readVivySharedPreset(), dim: defDim });
@@ -9023,7 +9023,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				? `visualizer (${report.preset}) animating`
 				: `visualizer (${report.preset}) frozen (${pausedReason})`
 			: `visualizer stopped (${pausedReason || "idle"})`;
-		console.info("[LiquidMusic]", statusLabel, report);
+		console.info("[GlassCanvas]", statusLabel, report);
 		return report;
 	}
 
@@ -9268,7 +9268,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			error: canvasState.last.error,
 		};
 		const statusLabel = report.active ? `${report.source} playing` : report.error || report.motionError ? `fallback (${report.error || report.motionError})` : "fallback (animated)";
-		console.info("[LiquidMusic]", statusLabel, report);
+		console.info("[GlassCanvas]", statusLabel, report);
 		return report;
 	}
 
@@ -16861,7 +16861,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		Spicetify.Player.addEventListener("songchange", () => safe(onSongChange));
 		watchPages(0);
 		safe(() => initWindowControls(0));
-		Object.assign(window.LiquidMusic, {
+		Object.assign(window.GlassCanvas, {
 			refresh: () => onSongChange(),
 			performance: (mode) => (mode ? PERF_MODES.some(([id]) => id === mode) && (setPerfProfile(mode), true) : { profile: perfProfile(), ...activePerfPrefs() }),
 			background: (mode) => BG_MODES.some(([id]) => id === mode) && (setBackgroundMode(mode), true),
@@ -16912,8 +16912,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			togglePortal: (force) => lclApi.togglePortal(force),
 			_cleanupCanvas: () => cleanupCanvas(),
 		});
-		window.GlassCanvas = window.LiquidMusic;
-		window.GlassCanvasLauncher = window.LiquidMusic;
+		window.GlassCanvasLauncher = window.GlassCanvas;
 		whenItemReady(0);
 	}
 
