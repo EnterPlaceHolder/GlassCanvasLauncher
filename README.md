@@ -1,4 +1,4 @@
-# LiquidCanvas Launcher
+# GlassCanvasLauncher
 
 A redesigned, 100% self-contained **Soft Studio OS Launcher** for Spotify (via Spicetify), powered by the complete **GlassCanvas** engine underneath.
 
@@ -34,13 +34,13 @@ A redesigned, 100% self-contained **Soft Studio OS Launcher** for Spotify (via S
 ## Diagnostics
 Open Spotify DevTools (`spicetify enable-devtools`) and run:
 ```js
-LiquidCanvasLauncher.diagnostics()
+GlassCanvasLauncher.diagnostics()
 ```
 Returns OS, Spotify version, WebGL/codec, battery, active profile/engine, window-control, and launcher UI health JSON.
 
 ## Install / Apply (Spicetify CLI)
 ```powershell
-spicetify config current_theme LiquidCanvasLauncher color_scheme auto
+spicetify config current_theme GlassCanvasLauncher color_scheme auto
 spicetify config inject_css 1 replace_colors 1 inject_theme_js 1
 spicetify apply
 ```

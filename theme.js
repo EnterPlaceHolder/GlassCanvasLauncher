@@ -1613,7 +1613,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	const playerLayout = () => storedChoice(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS);
 	const playerWidth = () => storedChoice(PLAYER_WIDTH_KEY, PLAYER_WIDTHS);
 
-	// ---------------------------------------------------- LiquidCanvas Launcher preferences
+	// ---------------------------------------------------- GlassCanvasLauncher preferences
 	const LAUNCHER_PREFS_KEY = "lcl-launcher-prefs";
 	const LAUNCHER_DEFAULTS = {
 		osMode: true,
@@ -5079,9 +5079,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			(v) => setCustomEnginePref("pauseOnTrackPause", v),
 		);
 
-		// Section 11: LiquidCanvas Launcher UI
+		// Section 11: GlassCanvasLauncher UI
 		const launcherSec = addSection(
-			"LiquidCanvas Launcher UI",
+			"GlassCanvasLauncher UI",
 			"Console hero, floating dock, drawers, lyrics ribbon, visualizer, and Zen chrome",
 			"Launcher",
 			{ id: "launcher", defaultOpen: true },
@@ -5238,7 +5238,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const heroArt = el("div", "lm-preview-hero-art");
 		const heroMeta = el("div", "lm-preview-hero-meta");
 		const heroType = el("span", "lm-preview-hero-type", "ALBUM");
-		const heroTitle = el("div", "lm-preview-hero-title", "LiquidCanvas Launcher");
+		const heroTitle = el("div", "lm-preview-hero-title", "GlassCanvasLauncher");
 		const heroSub = el("div", "lm-preview-hero-sub", "Spotify Desktop");
 		heroMeta.append(heroType, heroTitle, heroSub);
 		hero.append(heroArt, heroMeta);
@@ -6033,7 +6033,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			if (!box.isConnected) return;
 			scheduleUpdate(false);
 		};
-		Spicetify.PopupModal.display({ title: "LiquidCanvas Launcher", content: box, isLarge: true });
+		Spicetify.PopupModal.display({ title: "GlassCanvasLauncher", content: box, isLarge: true });
 		flushMount(() => {
 			if (tornDown) return;
 			hasMounted = true;
@@ -6087,12 +6087,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const { Menu, Topbar } = Spicetify || {};
 		if (!topbarButtonRegistered && Topbar?.Button) {
 			topbarButtonRegistered = true;
-			const button = new Topbar.Button("LiquidCanvas Launcher settings", SETTINGS_ICON, () => safe(openSettings), false, false);
+			const button = new Topbar.Button("GlassCanvasLauncher settings", SETTINGS_ICON, () => safe(openSettings), false, false);
 			safe(() => keepWithCustomApps(button.element));
 		}
 		if (!profileMenuRegistered && Menu?.Item) {
 			profileMenuRegistered = true;
-			new Menu.Item("LiquidCanvas Launcher", false, () => safe(openSettings)).register();
+			new Menu.Item("GlassCanvasLauncher", false, () => safe(openSettings)).register();
 		}
 		if ((!topbarButtonRegistered || !profileMenuRegistered) && attempt < 40) {
 			setTimeout(() => safe(() => registerSettingsMenu(attempt + 1)), 250);
@@ -10264,7 +10264,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		})();
 	}
 
-	// ===================================================================== LiquidCanvas Launcher — Soft Studio OS
+	// ===================================================================== GlassCanvasLauncher — Soft Studio OS
 	const LCL_ICONS = {
 		listen: '<svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 8.2 9 3l6.2 5.2v6.1a1.1 1.1 0 0 1-1.1 1.1H3.9a1.1 1.1 0 0 1-1.1-1.1V8.2Z"/></svg>',
 		library: '<svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 3.5v11M7.5 3.5v11M11.8 3.9l2.8 10.6"/></svg>',
@@ -11011,7 +11011,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		};
 	}
 
-	function initLiquidCanvasLauncher() {
+	function initGlassCanvasLauncher() {
 		try {
 			for (const id of [
 				"lcl-os-shell", "lcl-drawer-scrim", "lcl-lib-drawer", "lcl-queue-drawer",
@@ -16819,7 +16819,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		} catch (err) {
 			lclState.initError = String(err && (err.stack || err.message || err));
 			setRootDataIfChanged("lclOs", "0");
-			warn("LiquidCanvas Launcher init failed — falling back to native Spotify:", err);
+			warn("GlassCanvasLauncher init failed — falling back to native Spotify:", err);
 		}
 	}
 
@@ -16843,7 +16843,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		applyPanelsMode();
 		applyPlayerMode();
 		safe(registerSettingsMenu);
-		safe(initLiquidCanvasLauncher);
+		safe(initGlassCanvasLauncher);
 		safe(watchLyricsViews);
 		safe(keepIvLyricsMenusAbovePill);
 		Spicetify.Player.addEventListener("onplaypause", () => {
@@ -16877,7 +16877,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					webgl = !!(c.getContext("webgl2") || c.getContext("webgl"));
 				} catch {}
 				const report = {
-					theme: "LiquidCanvasLauncher",
+					theme: "GlassCanvasLauncher",
 					platform: safe(() => navigator.userAgentData?.platform || navigator.platform || navigator.userAgent) || "unknown",
 					spotifyVersion: safe(() => Spicetify.Platform?.version) || "unknown",
 					spicetifyConfig: safe(() => ({ current_theme: Spicetify.Config?.current_theme, color_scheme: Spicetify.Config?.color_scheme })) || null,
@@ -16898,7 +16898,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					windowControls: { active: windowControlsState.active, mountedIn: windowControlsState.mountedIn, state: windowControlsState.windowState, tone: windowControlsState.tone, tones: [...windowControlsState.tones], luminance: windowControlsState.luminance, luminances: [...windowControlsState.luminances], source: windowControlsState.source, tainted: windowControlsState.tainted, reason: windowControlsState.reason },
 					launcher: launcherDebugReport(),
 				};
-				console.info("[LiquidCanvasLauncher] diagnostics", report);
+				console.info("[GlassCanvasLauncher] diagnostics", report);
 				return report;
 			},
 			launcherPrefs: () => ({ ...readLauncherPrefs() }),
@@ -16913,7 +16913,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			_cleanupCanvas: () => cleanupCanvas(),
 		});
 		window.GlassCanvas = window.LiquidMusic;
-		window.LiquidCanvasLauncher = window.LiquidMusic;
+		window.GlassCanvasLauncher = window.LiquidMusic;
 		whenItemReady(0);
 	}
 
