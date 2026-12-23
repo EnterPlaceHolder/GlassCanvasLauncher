@@ -1608,11 +1608,38 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	let refreshSettingsMenu = () => {};
 	let activeSettingsTeardown = null;
 	const perfProfile = () => storedChoice(PERF_KEY, PERF_MODES);
-	const appearanceMode = () => storedChoice(APPEARANCE_KEY, APPEARANCE_MODES);
-	const backgroundMode = () => storedChoice(BG_KEY, BG_MODES, "canvas");
-	const panelsMode = () => storedChoice(PANELS_KEY, PANEL_MODES, "liquid");
-	const playerLayout = () => storedChoice(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS, "controls-centre");
-	const playerWidth = () => storedChoice(PLAYER_WIDTH_KEY, PLAYER_WIDTHS);
+	const appearanceMode = () => {
+		if (perfProfile() === "custom") {
+			const o = activeEngineConfig().appearanceMode;
+			if (o && o !== "inherit" && APPEARANCE_MODES.some(([m]) => m === o)) return o;
+		}
+		return storedChoice(APPEARANCE_KEY, APPEARANCE_MODES);
+	};
+	const backgroundMode = () => {
+		const b = activePerfPrefs().bgMode;
+		return BG_MODES.some(([m]) => m === b) ? b : storedChoice(BG_KEY, BG_MODES, "canvas");
+	};
+	const panelsMode = () => {
+		if (perfProfile() === "custom") {
+			const o = activeEngineConfig().panelsMode;
+			if (o && o !== "inherit" && PANEL_MODES.some(([m]) => m === o)) return o;
+		}
+		return storedChoice(PANELS_KEY, PANEL_MODES, "liquid");
+	};
+	const playerLayout = () => {
+		if (perfProfile() === "custom") {
+			const o = activeEngineConfig().playerLayout;
+			if (o && o !== "inherit" && PLAYER_LAYOUTS.some(([m]) => m === o)) return o;
+		}
+		return storedChoice(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS, "controls-centre");
+	};
+	const playerWidth = () => {
+		if (perfProfile() === "custom") {
+			const o = activeEngineConfig().playerWidth;
+			if (o && o !== "inherit" && PLAYER_WIDTHS.some(([m]) => m === o)) return o;
+		}
+		return storedChoice(PLAYER_WIDTH_KEY, PLAYER_WIDTHS);
+	};
 
 	// ---------------------------------------------------- GlassCanvasLauncher preferences
 	const LAUNCHER_PREFS_KEY = "lcl-launcher-prefs";
@@ -1630,17 +1657,11 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	let onLauncherPrefsChanged = () => {};
 
 	function readLauncherPrefs() {
-		if (launcherPrefsCache) return launcherPrefsCache;
+		const cfg = activeEngineConfig();
 		const out = { ...LAUNCHER_DEFAULTS };
-		try {
-			const raw = JSON.parse(localStorage.getItem(LAUNCHER_PREFS_KEY) || "null");
-			if (raw && typeof raw === "object") {
-				for (const k of Object.keys(LAUNCHER_DEFAULTS)) {
-					if (typeof raw[k] === "boolean") out[k] = raw[k];
-				}
-			}
-		} catch {}
-		launcherPrefsCache = out;
+		for (const k of Object.keys(LAUNCHER_DEFAULTS)) {
+			if (typeof cfg?.[k] === "boolean") out[k] = cfg[k];
+		}
 		return out;
 	}
 
@@ -1657,26 +1678,24 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		setRootDataIfChanged("lclMouseNav", p.mouseNavButtons ? "1" : "0");
 	}
 
-	function setLauncherPref(key, value) {
+	function setLauncherPref(key, value, slot = liveCustomSlot()) {
 		if (!(key in LAUNCHER_DEFAULTS)) return;
-		const prefs = { ...readLauncherPrefs(), [key]: !!value };
-		launcherPrefsCache = prefs;
-		try {
-			localStorage.setItem(LAUNCHER_PREFS_KEY, JSON.stringify(prefs));
-		} catch {}
-		applyLauncherFlags();
-		safe(() => onLauncherPrefsChanged(key, prefs));
+		writeCustomEnginePref(key, !!value, slot);
 		refreshSettingsMenu();
 	}
 
-	function resetLauncherPrefs() {
-		launcherPrefsCache = { ...LAUNCHER_DEFAULTS };
-		try {
-			localStorage.setItem(LAUNCHER_PREFS_KEY, JSON.stringify(launcherPrefsCache));
-		} catch {}
-		applyLauncherFlags();
-		safe(() => onLauncherPrefsChanged("*", launcherPrefsCache));
-		refreshSettingsMenu();
+	function resetLauncherPrefs(slot = liveCustomSlot()) {
+		const map = readPerfSettingsStore();
+		const storeKey = customStoreKeyForSlot(slot);
+		const next = { ...map[storeKey] };
+		for (const k of Object.keys(LAUNCHER_DEFAULTS)) next[k] = PERF_DEFAULTS[storeKey][k];
+		map[storeKey] = next;
+		savePerfSettingsStore(true);
+		if (perfProfile() === "custom" && slot === liveCustomSlot()) {
+			applyLauncherFlags();
+			safe(() => onLauncherPrefsChanged("*", readLauncherPrefs()));
+			refreshSettingsMenu();
+		}
 	}
 
 	const FONT_STACKS = {
@@ -1752,6 +1771,19 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		uiShadows: { type: "bool" },
 		menuFadeAnim: { type: "bool" },
 		cardHoverZoom: { type: "bool" },
+		osMode: { type: "bool" },
+		animatedCovers: { type: "bool" },
+		theaterAutoHide: { type: "bool" },
+		showHomePinned: { type: "bool" },
+		showHomeUpNext: { type: "bool" },
+		miniVisualizer: { type: "bool" },
+		spotlightShortcut: { type: "bool" },
+		mouseNavButtons: { type: "bool" },
+		panelsMode: { type: "enum", values: ["inherit", "glass", "liquid", "clear"] },
+		appearanceMode: { type: "enum", values: ["inherit", "default", "auto", "dark", "light"] },
+		playerLayout: { type: "enum", values: ["inherit", "controls-left", "controls-centre"] },
+		playerWidth: { type: "enum", values: ["inherit", "pill", "full"] },
+		vivyFps: { type: "enum", values: ["0", "30", "60", "120"] },
 	};
 	const THEME_CUSTOM_DEFAULTS = {
 		kawarpWarpIntensity: 100,
@@ -1782,6 +1814,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		uiShadows: true,
 		menuFadeAnim: true,
 		cardHoverZoom: true,
+		...LAUNCHER_DEFAULTS,
+		panelsMode: "inherit",
+		appearanceMode: "inherit",
+		playerLayout: "inherit",
+		playerWidth: "inherit",
+		vivyFps: "0",
 	};
 	const PERF_ENGINE_DEFAULTS = {
 		"max-effect": {
@@ -1807,6 +1845,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		},
 		"memory-saver": {
 			...THEME_CUSTOM_DEFAULTS,
+			animatedCovers: false,
+			vivyFps: "60",
 			unfocusedAction: "unload",
 			deepSleepMinimized: true,
 			hiddenReleaseSec: 0,
@@ -1829,6 +1869,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		},
 		"battery-saver": {
 			...THEME_CUSTOM_DEFAULTS,
+			animatedCovers: false,
+			miniVisualizer: false,
+			vivyFps: "30",
 			unfocusedAction: "pause",
 			deepSleepMinimized: true,
 			hiddenReleaseSec: 5,
@@ -1854,6 +1897,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		},
 		"max-saver": {
 			...THEME_CUSTOM_DEFAULTS,
+			animatedCovers: false,
+			miniVisualizer: false,
+			vivyFps: "30",
 			unfocusedAction: "unload",
 			deepSleepMinimized: true,
 			hiddenReleaseSec: 0,
@@ -2089,8 +2135,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			lcdGlowStrength: THEME_CUSTOM_DEFAULTS.lcdGlowStrength,
 		},
 	};
-	PERF_DEFAULTS.custom = { ...PERF_DEFAULTS["max-effect"], bgMode: null, ...PERF_ENGINE_DEFAULTS.custom };
-	PERF_DEFAULTS.customBattery = { ...PERF_DEFAULTS["battery-saver"], bgMode: null, ...PERF_ENGINE_DEFAULTS["battery-saver"] };
+	PERF_DEFAULTS.custom = { ...PERF_DEFAULTS["max-effect"], bgMode: "canvas", ...PERF_ENGINE_DEFAULTS.custom };
+	PERF_DEFAULTS.customBattery = { ...PERF_DEFAULTS["battery-saver"], bgMode: "classic", ...PERF_ENGINE_DEFAULTS["battery-saver"] };
 
 	function profileDefault(key, profile = perfProfile()) {
 		const lookup = profile === "custom" ? customStoreKeyForSlot(liveCustomSlot()) : profile;
@@ -2261,8 +2307,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const clamped = clampSliderValue(key, value, PERF_DEFAULTS[storeKey][key]);
 		map[storeKey] = { ...map[storeKey], [key]: clamped };
 		savePerfSettingsStore();
-		if (perfProfile() !== "custom") store(PERF_KEY, "custom");
 		if (slot !== liveCustomSlot()) return clamped;
+		if (perfProfile() !== "custom") {
+			store(PERF_KEY, "custom");
+			const savedBg = map[storeKey]?.bgMode;
+			if (BG_MODES.some(([m]) => m === savedBg)) store(BG_KEY, savedBg);
+			applyPerfProfile(true);
+			return clamped;
+		}
 		if (key === "canvasBlur" || key === "canvasDim") {
 			applyCanvasStyle();
 			if (key === "canvasDim" && isCanvasBackdropVisible()) safe(applyAccent);
@@ -2284,8 +2336,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const storeKey = customStoreKeyForSlot(slot);
 		map[storeKey] = { ...map[storeKey], bgMode: mode };
 		savePerfSettingsStore(true);
-		if (perfProfile() !== "custom") store(PERF_KEY, "custom");
-		if (slot === liveCustomSlot()) setBackgroundMode(mode);
+		if (slot !== liveCustomSlot()) return;
+		if (perfProfile() !== "custom") {
+			store(PERF_KEY, "custom");
+			store(BG_KEY, mode);
+			applyPerfProfile(true);
+			return;
+		}
+		setBackgroundMode(mode);
 	}
 
 	function writeCustomEnginePref(key, value, slot = liveCustomSlot()) {
@@ -2295,8 +2353,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const clean = sanitizeEngineValue(key, value, PERF_DEFAULTS[storeKey][key]);
 		map[storeKey] = { ...map[storeKey], [key]: clean };
 		savePerfSettingsStore();
-		if (perfProfile() !== "custom") store(PERF_KEY, "custom");
 		if (slot !== liveCustomSlot()) return clean;
+		if (perfProfile() !== "custom") {
+			store(PERF_KEY, "custom");
+			const savedBg = map[storeKey]?.bgMode;
+			if (BG_MODES.some(([m]) => m === savedBg)) store(BG_KEY, savedBg);
+			applyPerfProfile(true);
+			return clean;
+		}
 		if (key === "kawarpScale") {
 			if (state.kawarp) {
 				sizeKawarp();
@@ -2378,6 +2442,27 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			root.dispatchEvent(new Event("lm-optics-change"));
 			return clean;
 		}
+		if (key in LAUNCHER_DEFAULTS) {
+			applyLauncherFlags();
+			safe(() => onLauncherPrefsChanged(key, readLauncherPrefs()));
+			return clean;
+		}
+		if (key === "panelsMode") {
+			applyPanelsMode();
+			return clean;
+		}
+		if (key === "appearanceMode") {
+			applyMode();
+			return clean;
+		}
+		if (key === "playerLayout" || key === "playerWidth") {
+			applyPlayerMode();
+			return clean;
+		}
+		if (key === "vivyFps") {
+			setVivyFps(Number(clean));
+			return clean;
+		}
 		applyPerfProfile(true);
 		return clean;
 	}
@@ -2386,13 +2471,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		if (!PERF_DEFAULTS[presetId] || !PERF_ENGINE_DEFAULTS[presetId]) return;
 		const map = readPerfSettingsStore();
 		const storeKey = customStoreKeyForSlot(slot);
-		map[storeKey] = { ...PERF_DEFAULTS[presetId], ...PERF_ENGINE_DEFAULTS[presetId], bgMode: PERF_DEFAULTS[presetId].bgMode || null };
+		map[storeKey] = { ...PERF_DEFAULTS[presetId], ...PERF_ENGINE_DEFAULTS[presetId], bgMode: PERF_DEFAULTS[presetId].bgMode || "canvas" };
 		savePerfSettingsStore(true);
+		if (slot !== liveCustomSlot()) return;
 		store(PERF_KEY, "custom");
-		if (slot === liveCustomSlot()) {
-			if (PERF_DEFAULTS[presetId].bgMode) store(BG_KEY, PERF_DEFAULTS[presetId].bgMode);
-			applyPerfProfile(true);
-		}
+		store(BG_KEY, map[storeKey].bgMode);
+		applyPerfProfile(true);
 	}
 
 	function resetCustomSlot(slot = liveCustomSlot()) {
@@ -2465,11 +2549,11 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	// Estimates relative GPU, CPU, Memory, and Battery Life percentage deltas vs. Max Effect defaults (0% baseline).
 	// GPU/CPU/Memory: negative % (green) = lower usage / saving; positive % (red) = heavier load.
 	// Battery Life: positive % (green) = longer battery life; negative % (red) = faster drain.
-	function estimatePerformanceImpact(prefsOverride = null, cfgOverride = null, bgOverride = null) {
+	function estimatePerformanceImpact(prefsOverride = null, cfgOverride = null, bgOverride = null, panelOverride = null) {
 		const p = prefsOverride || activePerfPrefs();
 		const cfg = cfgOverride || activeEngineConfig();
 		const bg = bgOverride || backgroundMode();
-		const panel = panelsMode();
+		const panel = panelOverride || panelsMode();
 
 		let gpu = 0;
 		let cpu = 0;
@@ -2540,6 +2624,15 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			gpu -= 2;
 			cpu -= 1;
 		}
+		if (!cfg.animatedCovers) {
+			gpu -= 3;
+			cpu -= 2;
+			mem -= 4;
+		}
+		if (!cfg.miniVisualizer) {
+			gpu -= 1;
+			cpu -= 1;
+		}
 
 		// 3. Canvas & Motion Artwork knobs (baseline = Highest resolution + Native FPS)
 		if (effectiveBg === "canvas") {
@@ -2585,7 +2678,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				mem += 10;
 			}
 		} else if (effectiveBg === "visualizer") {
-			const vf = vivyFps();
+			const vf = Number(cfg.vivyFps ?? vivyFps());
 			if (vf === 30) {
 				gpu -= 18;
 				cpu -= 16;
@@ -2635,9 +2728,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				gpu += 2;
 				mem += 2;
 			}
-			if (p.frostSidebarBlur > 0) {
-				gpu += Math.round((p.frostSidebarBlur / 40) * 22);
-				mem += Math.round((p.frostSidebarBlur / 40) * 24);
+			if (p.frostSidebarBlur !== 24) {
+				gpu += Math.round(((p.frostSidebarBlur - 24) / 24) * 18);
+				mem += Math.round(((p.frostSidebarBlur - 24) / 24) * 20);
 			}
 			if (p.frostMainBlur > 0) {
 				gpu += Math.round((p.frostMainBlur / 40) * 28);
@@ -2649,9 +2742,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				cpu -= 6;
 				mem -= p.liquidFrost === 0 ? 18 : 10;
 			} else {
-				gpu += Math.round(4 + ((p.liquidRefract - 40) / 60) * 10);
-				cpu += Math.round(2 + ((p.liquidRefract - 40) / 60) * 4);
-				mem += Math.round(4 + ((p.liquidRefract - 40) / 60) * 6);
+				gpu += Math.round(((p.liquidRefract - 40) / 60) * 10);
+				cpu += Math.round(((p.liquidRefract - 40) / 60) * 4);
+				mem += Math.round(((p.liquidRefract - 40) / 60) * 6);
 			}
 			if (p.liquidSwell === 0) {
 				cpu -= 4;
@@ -2659,9 +2752,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			} else if (p.liquidSwell > 100) {
 				cpu += Math.round(((p.liquidSwell - 100) / 100) * 3);
 			}
-			if (p.liquidSidebarBlur !== 10) {
-				gpu += Math.round(((p.liquidSidebarBlur - 10) / 30) * 18);
-				mem += Math.round(((p.liquidSidebarBlur - 10) / 30) * 20);
+			if (p.liquidSidebarBlur !== 18) {
+				gpu += Math.round(((p.liquidSidebarBlur - 18) / 22) * 18);
+				mem += Math.round(((p.liquidSidebarBlur - 18) / 22) * 20);
 			}
 			if (p.liquidMainBlur > 0) {
 				gpu += Math.round((p.liquidMainBlur / 30) * 24);
@@ -2674,9 +2767,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				gpu += Math.round((p.clearBlur / 24) * 14);
 				mem += Math.round((p.clearBlur / 24) * 10);
 			}
-			if (p.clearSidebarBlur > 0) {
-				gpu += Math.round((p.clearSidebarBlur / 24) * 18);
-				mem += Math.round((p.clearSidebarBlur / 24) * 20);
+			if (p.clearSidebarBlur !== 8) {
+				gpu += Math.round(((p.clearSidebarBlur - 8) / 16) * 16);
+				mem += Math.round(((p.clearSidebarBlur - 8) / 16) * 18);
 			}
 			if (p.clearMainBlur > 0) {
 				gpu += Math.round((p.clearMainBlur / 24) * 22);
@@ -3260,18 +3353,21 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	function applyPerfProfile(reloadBackdrops = true) {
 		const profile = perfProfile();
 		setRootDataIfChanged("lmPerf", profile);
+		applyMode();
+		applyPanelsMode();
+		applyPlayerMode();
+		applyLauncherFlags();
+		safe(() => onLauncherPrefsChanged("*", readLauncherPrefs()));
+		const targetVivyFps = Number(activeEngineConfig().vivyFps ?? 0);
+		if (vivyFps() !== targetVivyFps) safe(() => setVivyFps(targetVivyFps));
 		trimCanvasCache();
 		writeVivyBgPrefs({ dim: vivyDim() });
-		applyCustomThemeTokens();
-		applyGlassStyle();
 		applyCanvasStyle();
 		safe(syncSidebarCanvasVideos);
 		safe(checkSpicyLyrics);
 		applyVivyPreviewStyle();
 		applyKawarpOptions();
-		safe(applyAccent);
 		root.dispatchEvent(new Event("lm-optics-change"));
-		safe(() => lclApi.refresh());
 		if (!reloadBackdrops) return;
 		const bg = backgroundMode();
 		if (perfDisablesHeavyBg()) {
@@ -3326,13 +3422,11 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	function setBackgroundMode(mode) {
 		const before = backgroundMode();
 		store(BG_KEY, mode);
-		const profile = perfProfile();
-		if (profile !== "custom") {
-			const map = readPerfSettingsStore();
-			if (map[profile]) {
-				map[profile] = { ...map[profile], bgMode: mode };
-				savePerfSettingsStore(true);
-			}
+		const storeKey = activePerfStoreKey();
+		const map = readPerfSettingsStore();
+		if (map[storeKey]) {
+			map[storeKey] = { ...map[storeKey], bgMode: mode };
+			savePerfSettingsStore(true);
 		}
 		if (usesClassicBackdrop(mode) || mode === "visualizer") {
 			disposeKawarp();
@@ -3363,9 +3457,47 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		refreshSettingsMenu();
 	}
 
+	function setAppearanceMode(mode) {
+		if (!APPEARANCE_MODES.some(([m]) => m === mode)) return;
+		if (perfProfile() === "custom") {
+			writeCustomEnginePref("appearanceMode", mode, liveCustomSlot());
+		} else {
+			store(APPEARANCE_KEY, mode);
+			applyMode();
+		}
+		refreshSettingsMenu();
+	}
+
+	function setPlayerLayoutMode(mode) {
+		if (!PLAYER_LAYOUTS.some(([m]) => m === mode)) return;
+		if (perfProfile() === "custom") {
+			writeCustomEnginePref("playerLayout", mode, liveCustomSlot());
+		} else {
+			store(PLAYER_LAYOUT_KEY, mode);
+			applyPlayerMode();
+		}
+		refreshSettingsMenu();
+	}
+
+	function setPlayerWidthMode(mode) {
+		if (!PLAYER_WIDTHS.some(([m]) => m === mode)) return;
+		if (perfProfile() === "custom") {
+			writeCustomEnginePref("playerWidth", mode, liveCustomSlot());
+		} else {
+			store(PLAYER_WIDTH_KEY, mode);
+			applyPlayerMode();
+		}
+		refreshSettingsMenu();
+	}
+
 	function setPanelsMode(mode) {
-		store(PANELS_KEY, mode);
-		applyPanelsMode();
+		if (!PANEL_MODES.some(([m]) => m === mode)) return;
+		if (perfProfile() === "custom") {
+			writeCustomEnginePref("panelsMode", mode, liveCustomSlot());
+		} else {
+			store(PANELS_KEY, mode);
+			applyPanelsMode();
+		}
 		refreshSettingsMenu();
 	}
 
@@ -3373,20 +3505,11 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	// at once, to the app and to the small preview beside the choices, drawn on the current artwork.
 	const SETTINGS = [
 		["Performance", PERF_MODES, perfProfile, (mode) => setPerfProfile(mode)],
-		["Mode", APPEARANCE_MODES, appearanceMode, (mode) => {
-			store(APPEARANCE_KEY, mode);
-			applyMode();
-		}],
+		["Mode", APPEARANCE_MODES, appearanceMode, (mode) => setAppearanceMode(mode)],
 		["Glass", PANEL_MODES, panelsMode, (mode) => setPanelsMode(mode)],
 		["Background", BG_MODES, backgroundMode, (mode) => setBackgroundMode(mode)],
-		["Controls", PLAYER_LAYOUTS, playerLayout, (mode) => {
-			store(PLAYER_LAYOUT_KEY, mode);
-			applyPlayerMode();
-		}],
-		["Player", PLAYER_WIDTHS, playerWidth, (mode) => {
-			store(PLAYER_WIDTH_KEY, mode);
-			applyPlayerMode();
-		}],
+		["Controls", PLAYER_LAYOUTS, playerLayout, (mode) => setPlayerLayoutMode(mode)],
+		["Player", PLAYER_WIDTHS, playerWidth, (mode) => setPlayerWidthMode(mode)],
 	];
 	// A music note whose head is a glass bead, with its highlight. Drawn as a mask and painted once: the button's
 	// colour is translucent, and overlapping strokes came out lighter
@@ -3398,14 +3521,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		store(PANELS_KEY, "liquid");
 		store(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS[1][0]);
 		store(PLAYER_WIDTH_KEY, PLAYER_WIDTHS[0][0]);
+		store(BG_KEY, "canvas");
 		resetPowerDefaults();
-		resetActivePerfProfile();
-		resetLauncherPrefs();
-		applyPerfProfile(false);
-		applyPlayerMode();
-		setBackgroundMode("canvas");
-		applyPanelsMode();
-		applyMode();
+		const map = readPerfSettingsStore();
+		for (const id of Object.keys(map)) {
+			if (PERF_DEFAULTS[id]) map[id] = { ...PERF_DEFAULTS[id] };
+		}
+		savePerfSettingsStore(true);
+		applyPerfProfile(true);
 	}
 
 	// The selection of a segmented control is a lens of glass, as in bilalgursen/liquid-glass's GlassTabs (MIT): it
@@ -3946,8 +4069,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		wrap.append(hud, note);
 		return {
 			node: wrap,
-			sync: (prefsOverride = null, cfgOverride = null, bgOverride = null, noteText = null) => {
-				const impact = estimatePerformanceImpact(prefsOverride, cfgOverride, bgOverride);
+			sync: (prefsOverride = null, cfgOverride = null, bgOverride = null, noteText = null, panelOverride = null) => {
+				const impact = estimatePerformanceImpact(prefsOverride, cfgOverride, bgOverride, panelOverride);
 				for (const item of cards) {
 					const v = impact[item.key];
 					const valStr = v > 0 ? `+${v}%` : `${v}%`;
@@ -4112,6 +4235,10 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const setCustomEnginePref = (key, value) => writeCustomEnginePref(key, value, editSlot);
 		const setSlotSlider = (key, value) => setCustomSliderPref(key, value, editSlot);
 		const slotDefault = (key) => PERF_DEFAULTS[editKey()][key];
+		const slotPanels = () => (eng().panelsMode && eng().panelsMode !== "inherit" && PANEL_MODES.some(([m]) => m === eng().panelsMode)) ? eng().panelsMode : storedChoice(PANELS_KEY, PANEL_MODES, "liquid");
+		const slotAppearance = () => (eng().appearanceMode && eng().appearanceMode !== "inherit" && APPEARANCE_MODES.some(([m]) => m === eng().appearanceMode)) ? eng().appearanceMode : storedChoice(APPEARANCE_KEY, APPEARANCE_MODES);
+		const slotPlayerLayout = () => (eng().playerLayout && eng().playerLayout !== "inherit" && PLAYER_LAYOUTS.some(([m]) => m === eng().playerLayout)) ? eng().playerLayout : storedChoice(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS, "controls-centre");
+		const slotPlayerWidth = () => (eng().playerWidth && eng().playerWidth !== "inherit" && PLAYER_WIDTHS.some(([m]) => m === eng().playerWidth)) ? eng().playerWidth : storedChoice(PLAYER_WIDTH_KEY, PLAYER_WIDTHS);
 
 		// ---- Pinned top header + always-visible GPU / CPU / Memory / Battery HUD ----
 		const header = el("div", "lm-custom-header");
@@ -4820,8 +4947,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			"Visualizer Frame Rate",
 			"Frame rate cap synced directly with vivy.",
 			VIVY_FPS_OPTIONS,
-			() => String(vivyFps()),
-			(v) => setVivyFps(Number(v)),
+			() => String(eng().vivyFps ?? "0"),
+			(v) => setCustomEnginePref("vivyFps", String(v)),
 		);
 		addSlider(
 			vizSec.body,
@@ -4846,8 +4973,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			"Glass Material",
 			"Active glass surface material.",
 			PANEL_MODES,
-			panelsMode,
-			(m) => setPanelsMode(m),
+			slotPanels,
+			(m) => setCustomEnginePref("panelsMode", m),
 		);
 		addToggle(
 			glassSec.body,
@@ -4860,8 +4987,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const addGlassGroup = (modeId, groupTitle, groupSub, specs) => {
 			const sub = addSubsection(glassSec, groupTitle, groupSub, {
 				id: `glass-${modeId}`,
-				defaultOpen: panelsMode() === modeId,
-				isActive: () => panelsMode() === modeId,
+				defaultOpen: slotPanels() === modeId,
+				isActive: () => slotPanels() === modeId,
 			});
 			for (const [key, label, min, max, step, format, hint] of specs) {
 				addSlider(
@@ -4912,11 +5039,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			"Appearance Mode",
 			"Follows Spotify config, OS light/dark theme, or locks Dark / Light.",
 			APPEARANCE_MODES,
-			appearanceMode,
-			(m) => {
-				store(APPEARANCE_KEY, m);
-				applyMode();
-			},
+			slotAppearance,
+			(m) => setCustomEnginePref("appearanceMode", m),
 		);
 		addToggle(
 			colorSec.body,
@@ -4974,22 +5098,16 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			"Player Controls Position",
 			"Play/pause at left (Apple Music style) or centred (Spotify default).",
 			PLAYER_LAYOUTS,
-			playerLayout,
-			(m) => {
-				store(PLAYER_LAYOUT_KEY, m);
-				applyPlayerMode();
-			},
+			slotPlayerLayout,
+			(m) => setCustomEnginePref("playerLayout", m),
 		);
 		addSegmented(
 			layoutPlayerSub.body,
 			"Player Bar Width",
 			"Floating capsule pill or full-width bar.",
 			PLAYER_WIDTHS,
-			playerWidth,
-			(m) => {
-				store(PLAYER_WIDTH_KEY, m);
-				applyPlayerMode();
-			},
+			slotPlayerWidth,
+			(m) => setCustomEnginePref("playerWidth", m),
 		);
 		addSlider(
 			layoutPlayerSub.body,
@@ -5173,19 +5291,19 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			"Launcher",
 			{ id: "launcher", defaultOpen: true },
 		);
-		addToggle(launcherSec.body, "Enable GlassCanvasLauncher OS", "Replaces stock Spotify with the Soft Studio OS shell (turn off to use native Spotify views).", () => readLauncherPrefs().osMode, (v) => setLauncherPref("osMode", v));
-		addToggle(launcherSec.body, "Animated Album Covers", "Plays looping motion artwork inside the Home hero, Album Detail, and Theater cover boxes.", () => readLauncherPrefs().animatedCovers, (v) => setLauncherPref("animatedCovers", v));
-		addToggle(launcherSec.body, "Theater Auto-Hide (Idle Immersion)", "Hides cursor and playback chrome after 3s of inactivity in Theater stage (keeps Lyrics/Queue open).", () => readLauncherPrefs().theaterAutoHide, (v) => setLauncherPref("theaterAutoHide", v));
-		addToggle(launcherSec.body, "Home Pinned Section", "Shows your Spotify-synced Pinned albums & playlists panel on the Home screen.", () => readLauncherPrefs().showHomePinned, (v) => setLauncherPref("showHomePinned", v));
-		addToggle(launcherSec.body, "Home Up Next Strip", "Shows the horizontal 6-track Up Next preview strip on the Home screen.", () => readLauncherPrefs().showHomeUpNext, (v) => setLauncherPref("showHomeUpNext", v));
-		addToggle(launcherSec.body, "Mini-Visualizer Bars", "Shows accent-tinted animated wave bars on active tracks and Queue Now Playing.", () => readLauncherPrefs().miniVisualizer, (v) => setLauncherPref("miniVisualizer", v));
-		addToggle(launcherSec.body, "Spotlight Command Palette (Ctrl+K)", "Enables Ctrl+K / Cmd+K instant command launcher and live Spotify search.", () => readLauncherPrefs().spotlightShortcut, (v) => setLauncherPref("spotlightShortcut", v));
-		addToggle(launcherSec.body, "Mouse Back / Forward Navigation", "Uses mouse side buttons (and Alt+Left/Right) to navigate back & forward inside the launcher.", () => readLauncherPrefs().mouseNavButtons, (v) => setLauncherPref("mouseNavButtons", v));
+		addToggle(launcherSec.body, "Enable GlassCanvasLauncher OS", "Replaces stock Spotify with the Soft Studio OS shell (turn off to use native Spotify views).", () => !!eng().osMode, (v) => setCustomEnginePref("osMode", v));
+		addToggle(launcherSec.body, "Animated Album Covers", "Plays looping motion artwork inside the Home hero, Album Detail, and Theater cover boxes.", () => !!eng().animatedCovers, (v) => setCustomEnginePref("animatedCovers", v));
+		addToggle(launcherSec.body, "Theater Auto-Hide (Idle Immersion)", "Hides cursor and playback chrome after 3s of inactivity in Theater stage (keeps Lyrics/Queue open).", () => !!eng().theaterAutoHide, (v) => setCustomEnginePref("theaterAutoHide", v));
+		addToggle(launcherSec.body, "Home Pinned Section", "Shows your Spotify-synced Pinned albums & playlists panel on the Home screen.", () => !!eng().showHomePinned, (v) => setCustomEnginePref("showHomePinned", v));
+		addToggle(launcherSec.body, "Home Up Next Strip", "Shows the horizontal 6-track Up Next preview strip on the Home screen.", () => !!eng().showHomeUpNext, (v) => setCustomEnginePref("showHomeUpNext", v));
+		addToggle(launcherSec.body, "Mini-Visualizer Bars", "Shows accent-tinted animated wave bars on active tracks and Queue Now Playing.", () => !!eng().miniVisualizer, (v) => setCustomEnginePref("miniVisualizer", v));
+		addToggle(launcherSec.body, "Spotlight Command Palette (Ctrl+K)", "Enables Ctrl+K / Cmd+K instant command launcher and live Spotify search.", () => !!eng().spotlightShortcut, (v) => setCustomEnginePref("spotlightShortcut", v));
+		addToggle(launcherSec.body, "Mouse Back / Forward Navigation", "Uses mouse side buttons (and Alt+Left/Right) to navigate back & forward inside the launcher.", () => !!eng().mouseNavButtons, (v) => setCustomEnginePref("mouseNavButtons", v));
 		const lclResetBtn = el("button", "lm-glass-reset-btn", "Reset Launcher UI");
 		lclResetBtn.type = "button";
 		lclResetBtn.addEventListener("click", () => {
-			resetLauncherPrefs();
-			sync();
+			resetLauncherPrefs(editSlot);
+			onUpdate();
 		});
 		launcherSec.body.append(lclResetBtn);
 
@@ -5193,7 +5311,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 
 		function applySmartOpenState() {
 			const bg = currentBg();
-			const mat = panelsMode();
+			const mat = slotPanels();
 			const activeBgSecId = bg === "classic"
 				? "classic"
 				: bg === "static" || bg === "animated"
@@ -5223,7 +5341,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			const hudNote = isLive
 				? `Editing Custom (${slotLabel}) · Green = gain / saved · Red = extra load`
 				: `Editing Custom (${slotLabel}) · Currently ${liveLabel} (saved for when ${slotLabel.toLowerCase()})`;
-			impactHud.sync(slotPrefs, slotPrefs, slotPrefs.bgMode || backgroundMode(), hudNote);
+			impactHud.sync(slotPrefs, slotPrefs, slotPrefs.bgMode || backgroundMode(), hudNote, slotPanels());
 			powerSwitchBtn.textContent = editSlot === "battery" ? "On Battery ⇄" : "Plugged In ⇄";
 			powerSwitchBtn.dataset.power = editSlot;
 			powerSwitchBtn.dataset.live = isLive ? "1" : "0";
@@ -18673,6 +18791,10 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						if (lclState.quickOpen) safe(() => setQuickOpen(false));
 						if (lclState.theaterOpen) safe(() => toggleTheater(false));
 						if (lclState.sideTab) safe(() => setSidePanel(null));
+					} else if ((key === "osMode" || key === "*") && prefs && prefs.osMode) {
+						safe(() => windowControlsState.mount?.());
+						safe(syncBottomBarVisibility);
+						safe(syncAllPlayback);
 					}
 					if ((key === "spotlightShortcut" || key === "*") && prefs && !prefs.spotlightShortcut && lclState.spotlightOpen) {
 						safe(closeSpotlight);
