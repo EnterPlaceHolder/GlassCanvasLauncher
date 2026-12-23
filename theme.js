@@ -1460,6 +1460,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const appearance = appearanceMode();
 		Object.assign(state, resolveMode(appearance === "default" ? Spicetify.Config?.color_scheme : appearance, mqLight.matches));
 		setRootDataIfChanged("lmTheme", state.mode);
+		root.classList.toggle("lm-light", state.mode === "light");
 		for (const [name, hex] of Object.entries(NEUTRALS[state.mode])) {
 			if (state.auto || appearance !== "default") setSpice(name, parseColor(hex));
 			// A fixed scheme gets its colours from color.ini (or the Marketplace): drop what auto mode set inline
@@ -1610,21 +1611,20 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	const appearanceMode = () => storedChoice(APPEARANCE_KEY, APPEARANCE_MODES);
 	const backgroundMode = () => storedChoice(BG_KEY, BG_MODES, "canvas");
 	const panelsMode = () => storedChoice(PANELS_KEY, PANEL_MODES, "liquid");
-	const playerLayout = () => storedChoice(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS);
+	const playerLayout = () => storedChoice(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS, "controls-centre");
 	const playerWidth = () => storedChoice(PLAYER_WIDTH_KEY, PLAYER_WIDTHS);
 
 	// ---------------------------------------------------- GlassCanvasLauncher preferences
 	const LAUNCHER_PREFS_KEY = "lcl-launcher-prefs";
 	const LAUNCHER_DEFAULTS = {
 		osMode: true,
-		consoleHero: true,
-		topDock: true,
-		slideOverQueue: true,
-		lyricsRibbon: true,
+		animatedCovers: true,
+		theaterAutoHide: true,
+		showHomePinned: true,
+		showHomeUpNext: true,
 		miniVisualizer: true,
-		quickProfilePill: true,
-		zenChrome: true,
 		spotlightShortcut: true,
+		mouseNavButtons: true,
 	};
 	let launcherPrefsCache = null;
 	let onLauncherPrefsChanged = () => {};
@@ -1648,14 +1648,13 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const p = readLauncherPrefs();
 		setRootDataIfChanged("lclLauncher", "1");
 		setRootDataIfChanged("lclOs", p.osMode ? "1" : "0");
-		setRootDataIfChanged("lclZen", p.zenChrome ? "1" : "0");
-		setRootDataIfChanged("lclDock", p.topDock ? "1" : "0");
-		setRootDataIfChanged("lclConsoleHero", p.consoleHero ? "1" : "0");
-		setRootDataIfChanged("lclQueueDrawer", p.slideOverQueue ? "1" : "0");
+		setRootDataIfChanged("lclAnimatedCovers", p.animatedCovers ? "1" : "0");
+		setRootDataIfChanged("lclTheaterAutohide", p.theaterAutoHide ? "1" : "0");
+		setRootDataIfChanged("lclHomePinned", p.showHomePinned ? "1" : "0");
+		setRootDataIfChanged("lclHomeUpnext", p.showHomeUpNext ? "1" : "0");
 		setRootDataIfChanged("lclMiniViz", p.miniVisualizer ? "1" : "0");
-		setRootDataIfChanged("lclLyricsRibbon", p.lyricsRibbon ? "1" : "0");
-		setRootDataIfChanged("lclQuickPill", p.quickProfilePill ? "1" : "0");
 		setRootDataIfChanged("lclSpotlight", p.spotlightShortcut ? "1" : "0");
+		setRootDataIfChanged("lclMouseNav", p.mouseNavButtons ? "1" : "0");
 	}
 
 	function setLauncherPref(key, value) {
@@ -1767,16 +1766,16 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		backdropScrim: 45,
 		canvasSaturation: 118,
 		canvasOverscan: 0.002,
-		canvasFadeMs: 600,
+		canvasFadeMs: 300,
 		dynamicAccent: true,
 		customAccentHex: "#fa2d48",
 		accentMinContrast: 4.5,
 		lcdGlowStrength: 35,
 		panelGap: 10,
 		panelRadius: 20,
-		artRadius: 8,
+		artRadius: 12,
 		menuRadius: 12,
-		pillHeight: 76,
+		pillHeight: 66,
 		toolbarHeight: 52,
 		edgeWidth: 0.5,
 		fontFamily: "inter",
@@ -1972,18 +1971,18 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		frostTint: 55,
 		frostBlur: 30,
 		frostGrain: 0,
-		frostSidebarBlur: 0,
+		frostSidebarBlur: 24,
 		frostMainBlur: 0,
 		liquidTint: 24,
 		liquidRefract: 40,
 		liquidFrost: 3,
 		liquidGloss: 100,
 		liquidSwell: 100,
-		liquidSidebarBlur: 10,
+		liquidSidebarBlur: 18,
 		liquidMainBlur: 0,
 		clearTint: 0,
 		clearBlur: 0,
-		clearSidebarBlur: 0,
+		clearSidebarBlur: 8,
 		clearMainBlur: 0,
 	};
 	const GLASS_RANGES = {
@@ -2025,14 +2024,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			frostTint: 55,
 			frostBlur: 18,
 			frostGrain: 0,
-			frostSidebarBlur: 0,
+			frostSidebarBlur: 16,
 			frostMainBlur: 0,
 			liquidTint: 26,
 			liquidRefract: 25,
 			liquidFrost: 2,
 			liquidGloss: 100,
 			liquidSwell: 100,
-			liquidSidebarBlur: 0,
+			liquidSidebarBlur: 12,
 			liquidMainBlur: 0,
 			clearTint: 4,
 			clearBlur: 0,
@@ -2048,7 +2047,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			frostTint: 58,
 			frostBlur: 10,
 			frostGrain: 0,
-			frostSidebarBlur: 0,
+			frostSidebarBlur: 8,
 			frostMainBlur: 0,
 			liquidTint: 30,
 			liquidRefract: 0,
@@ -2274,7 +2273,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		} else {
 			applyGlassStyle();
 			if (key === "frostTint" || key === "liquidTint" || key === "clearTint") safe(applyAccent);
-			if (key === "liquidRefract" || key === "liquidFrost") root.dispatchEvent(new Event("lm-optics-change"));
+			if (key === "liquidRefract" || key === "liquidFrost" || key === "liquidSidebarBlur") root.dispatchEvent(new Event("lm-optics-change"));
 		}
 		return clamped;
 	}
@@ -2415,7 +2414,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		setActivePerfPref(key, value);
 		applyGlassStyle();
 		if (key === "frostTint" || key === "liquidTint" || key === "clearTint") safe(applyAccent);
-		if (key === "liquidRefract" || key === "liquidFrost") root.dispatchEvent(new Event("lm-optics-change"));
+		if (key === "liquidRefract" || key === "liquidFrost" || key === "liquidSidebarBlur") root.dispatchEvent(new Event("lm-optics-change"));
 	}
 
 	function lcdGlowStrength() {
@@ -2779,10 +2778,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		setRootDataIfChanged("lmFrostGrain", wantGrain ? "1" : "0");
 		setRootPropIfChanged("--lm-acrylic-noise", wantGrain ? getAcrylicNoiseUrl(p.frostGrain, state.mode) : "none");
 
-		// Liquid tokens (Centre Frost fallback, Custom Sidebar/Middle Blur, & Gloss / Specular Bevel scale)
-		const isCustom = perfProfile() === "custom";
-		const liqSide = noBlur ? 0 : Math.round(isCustom ? p.liquidSidebarBlur : profileDefault("liquidSidebarBlur"));
-		const liqMain = noBlur || !isCustom ? 0 : Math.round(p.liquidMainBlur);
+		// Liquid tokens (Centre Frost fallback, Control/Button & Middle Panel Blur, & Gloss / Specular Bevel scale)
+		const liqSide = noBlur ? 0 : Math.round(p.liquidSidebarBlur);
+		const liqMain = noBlur ? 0 : Math.round(p.liquidMainBlur);
 		const liqFrost = noBlur ? 0 : p.liquidFrost;
 		setRootPropIfChanged("--lm-liquid-frost", `${liqFrost}px`);
 		setRootPropIfChanged("--lm-liquid-sidebar-blur", `${liqSide}px`);
@@ -2819,8 +2817,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const stickyA = Math.round(Math.min(0.94, ct + (isLight ? 0.24 : 0.18)) * 1000) / 1000;
 		const menuA = Math.round(Math.min(0.95, Math.max(isLight ? 0.64 : 0.56, ct + (isLight ? 0.56 : 0.5))) * 1000) / 1000;
 		const clrFloat = noBlur ? 0 : Math.round(p.clearBlur);
-		const clrSide = noBlur || !isCustom ? 0 : Math.round(p.clearSidebarBlur);
-		const clrMain = noBlur || !isCustom ? 0 : Math.round(p.clearMainBlur);
+		const clrSide = noBlur ? 0 : Math.round(p.clearSidebarBlur);
+		const clrMain = noBlur ? 0 : Math.round(p.clearMainBlur);
 		setRootPropIfChanged("--lm-clear-panel-bg", panelA > 0 ? `rgba(${cRgb}, ${panelA})` : "transparent");
 		setRootPropIfChanged("--lm-clear-pill-bg", `rgba(${cRgb}, ${pillA})`);
 		setRootPropIfChanged("--lm-clear-sticky-bg", `rgba(${cRgb}, ${stickyA})`);
@@ -2834,6 +2832,84 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		setRootDataIfChanged("lmClearBlur", clrFloat > 0 ? "1" : "0");
 		setRootDataIfChanged("lmClearSidebarBlur", clrSide > 0 ? "1" : "0");
 		setRootDataIfChanged("lmClearMainBlur", clrMain > 0 ? "1" : "0");
+
+		// Unified Soft Studio launcher blur & dynamic tint surface tokens
+		const clamp01 = (v, lo = 0, hi = 1) => Math.round(Math.min(hi, Math.max(lo, v)) * 1000) / 1000;
+		const ctrlBlur = panel === "glass" ? frostSide : panel === "liquid" ? liqSide : clrSide;
+		const ctrlSat = panel === "glass" ? satRamp(frostSide, 180, 16) : panel === "liquid" ? satRamp(liqSide, 165, 10) : satRamp(clrSide, 140, 12);
+		const mainBlur = panel === "glass" ? frostMain : panel === "liquid" ? liqMain : clrMain;
+		const mainSat = panel === "glass" ? satRamp(frostMain, 180, 16) : panel === "liquid" ? satRamp(liqMain, 150, 12) : satRamp(clrMain, 140, 12);
+		const floatBlur = panel === "glass" ? frostReg : panel === "liquid" ? (liqFrost === 0 ? 0 : Math.round(liqFrost * 1.5)) : clrFloat;
+		const floatSat = panel === "glass" ? satRamp(frostReg, 180, 12) : panel === "liquid" ? satRamp(floatBlur, 175, 12) : satRamp(clrFloat, 140, 12);
+
+		setRootPropIfChanged("--lcl-ctrl-blur", `${ctrlBlur}px`);
+		setRootPropIfChanged("--lcl-ctrl-sat", ctrlSat);
+		setRootPropIfChanged("--lcl-panel-blur", `${mainBlur}px`);
+		setRootPropIfChanged("--lcl-panel-sat", mainSat);
+		setRootPropIfChanged("--lcl-float-blur", `${floatBlur}px`);
+		setRootPropIfChanged("--lcl-float-sat", floatSat);
+		setRootDataIfChanged("lmCtrlBlur", ctrlBlur > 0 && !noBlur ? "1" : "0");
+		setRootDataIfChanged("lmMainBlur", mainBlur > 0 && !noBlur ? "1" : "0");
+		setRootDataIfChanged("lmFloatBlur", floatBlur > 0 && !noBlur ? "1" : "0");
+
+		let dynCard, dynHover, dynGlass, dynScrolled, dynSheet;
+		if (panel === "glass") {
+			const t = p.frostTint / 100;
+			if (isLight) {
+				const ca = clamp01(t * 1.18, 0.18, 0.94);
+				dynCard = `rgba(255, 255, 255, ${ca})`;
+				dynHover = `rgba(255, 255, 255, ${clamp01(ca + 0.14, 0.28, 0.98)})`;
+				dynGlass = `rgba(248, 250, 253, ${clamp01(t * 1.34, 0.22, 0.96)})`;
+				dynScrolled = `rgba(244, 248, 252, ${clamp01(t * 1.42, 0.30, 0.97)})`;
+				dynSheet = `rgba(244, 248, 252, ${clamp01(t * 1.48, 0.55, 0.98)})`;
+			} else {
+				const ca = clamp01(t * 0.24, 0.03, 0.34);
+				dynCard = `rgba(255, 255, 255, ${ca})`;
+				dynHover = `rgba(255, 255, 255, ${clamp01(ca + 0.05, 0.07, 0.42)})`;
+				dynGlass = `rgba(22, 28, 40, ${clamp01(t * 1.18, 0.14, 0.94)})`;
+				dynScrolled = `rgba(18, 25, 38, ${clamp01(t * 1.28, 0.22, 0.96)})`;
+				dynSheet = `rgba(16, 22, 34, ${clamp01(t * 1.38, 0.45, 0.97)})`;
+			}
+		} else if (panel === "liquid") {
+			const t = p.liquidTint / 100;
+			if (isLight) {
+				const ca = clamp01(0.40 + t * 0.98, 0.14, 0.94);
+				dynCard = `rgba(255, 255, 255, ${ca})`;
+				dynHover = `rgba(255, 255, 255, ${clamp01(ca + 0.16, 0.26, 0.98)})`;
+				dynGlass = `rgba(255, 255, 255, ${clamp01(0.44 + t * 0.98, 0.18, 0.96)})`;
+				dynScrolled = `rgba(244, 248, 252, ${clamp01(0.56 + t * 0.98, 0.28, 0.97)})`;
+				dynSheet = `rgba(244, 248, 252, ${clamp01(0.68 + t * 0.82, 0.52, 0.98)})`;
+			} else {
+				const ca = clamp01(0.035 + t * 0.22, 0.02, 0.30);
+				dynCard = `rgba(255, 255, 255, ${ca})`;
+				dynHover = `rgba(255, 255, 255, ${clamp01(ca + 0.05, 0.06, 0.36)})`;
+				dynGlass = `rgba(24, 31, 44, ${clamp01(0.28 + t * 1.16, 0.12, 0.92)})`;
+				dynScrolled = `rgba(18, 25, 38, ${clamp01(0.44 + t * 1.16, 0.20, 0.95)})`;
+				dynSheet = `rgba(16, 22, 34, ${clamp01(0.60 + t * 1.0, 0.48, 0.96)})`;
+			}
+		} else {
+			const t = p.clearTint / 100;
+			if (isLight) {
+				const ca = clamp01(0.18 + t * 0.86, 0.12, 0.92);
+				dynCard = `rgba(255, 255, 255, ${ca})`;
+				dynHover = `rgba(255, 255, 255, ${clamp01(ca + 0.14, 0.22, 0.97)})`;
+				dynGlass = `rgba(255, 255, 255, ${clamp01(0.24 + t * 0.84, 0.16, 0.94)})`;
+				dynScrolled = `rgba(244, 248, 252, ${clamp01(0.38 + t * 0.72, 0.26, 0.96)})`;
+				dynSheet = `rgba(244, 248, 252, ${clamp01(0.64 + t * 0.40, 0.58, 0.97)})`;
+			} else {
+				const ca = clamp01(0.03 + t * 0.16, 0.02, 0.24);
+				dynCard = `rgba(255, 255, 255, ${ca})`;
+				dynHover = `rgba(255, 255, 255, ${clamp01(ca + 0.05, 0.06, 0.30)})`;
+				dynGlass = `rgba(16, 22, 34, ${clamp01(0.14 + t * 0.86, 0.08, 0.92)})`;
+				dynScrolled = `rgba(16, 22, 34, ${clamp01(0.28 + t * 0.80, 0.16, 0.94)})`;
+				dynSheet = `rgba(16, 22, 34, ${clamp01(0.56 + t * 0.48, 0.52, 0.96)})`;
+			}
+		}
+		setRootPropIfChanged("--lcl-dyn-card", dynCard);
+		setRootPropIfChanged("--lcl-dyn-card-hover", dynHover);
+		setRootPropIfChanged("--lcl-dyn-glass", dynGlass);
+		setRootPropIfChanged("--lcl-dyn-glass-scrolled", dynScrolled);
+		setRootPropIfChanged("--lcl-dyn-glass-sheet", dynSheet);
 	}
 
 	function applyCustomThemeTokens() {
@@ -2855,8 +2931,15 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		} else {
 			removeRootPropIfPresent("--lm-scrim");
 		}
+		if (isCustom) {
+			const a = Math.round((cfg.backdropScrim / 100) * 100) / 100;
+			setRootPropIfChanged("--lcl-scrim-override", a <= 0 ? "transparent" : (state.mode === "light" ? `rgba(255, 255, 255, ${a})` : `rgba(0, 0, 0, ${a})`));
+		} else {
+			removeRootPropIfPresent("--lcl-scrim-override");
+		}
 		const glow = lcdGlowStrength();
 		setRootPropIfChanged("--lm-ambience-strength-custom", `${glow}%`);
+		setRootPropIfChanged("--lm-ambience-alpha", String(Math.round((glow / 100) * 1000) / 1000));
 		setRootDataIfChanged("lmCustomGlow", "1");
 
 		if (isCustom) {
@@ -3313,7 +3396,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		store(PERF_KEY, PERF_MODES[0][0]);
 		store(APPEARANCE_KEY, APPEARANCE_MODES[0][0]);
 		store(PANELS_KEY, "liquid");
-		store(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS[0][0]);
+		store(PLAYER_LAYOUT_KEY, PLAYER_LAYOUTS[1][0]);
 		store(PLAYER_WIDTH_KEY, PLAYER_WIDTHS[0][0]);
 		resetPowerDefaults();
 		resetActivePerfProfile();
@@ -3535,22 +3618,26 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const node = el("div", "lm-canvas-controls lm-glass-controls");
 		const MODES_SPEC = {
 			glass: [
-				["frostTint", "Tint / Opacity", 10, 90, 1, (v) => `${Math.round(v)}%`, "How much background shows through frosted panels and pills."],
-				["frostBlur", "Frost Blur", 0, 60, 1, (v) => `${Math.round(v)}px`, "Backdrop blur intensity on playbar, toolbar, sticky headers, and menus."],
+				["frostTint", "Tint / Opacity", 10, 90, 1, (v) => `${Math.round(v)}%`, "How much background shows through frosted panels, pills, and bars."],
+				["frostBlur", "Frost Blur", 0, 60, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on bottom player bar, side panel, popovers, Spotlight, and scrolled top bar."],
 				["frostGrain", "Acrylic Grain", 0, 100, 1, (v) => `${Math.round(v)}%`, "Subtle matte Windows Acrylic micro-grain texture."],
-				["frostSidebarBlur", "Sidebar Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Optional blur on left & right sidebars (0px saves ~100–200 MB GPU RAM)."],
-				["frostMainBlur", "Middle Panel Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Optional blur on the center main view (0px saves GPU RAM)."],
+				["frostSidebarBlur", "Control & Button Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on navigation pills, search capsule, profile/back buttons, and pill buttons (0px saves GPU RAM)."],
+				["frostMainBlur", "Middle Panel Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on Home, Library, Detail, Browse, and Artist panels (0px saves GPU RAM)."],
 			],
 			liquid: [
 				["liquidTint", "Tint / Opacity", 0, 75, 1, (v) => `${Math.round(v)}%`, "How clear vs tinted the liquid panels and pills are."],
 				["liquidRefract", "Rim Refraction", 0, 100, 1, (v) => `${Math.round(v)}%`, "Curved edge lens magnification strength."],
-				["liquidFrost", "Centre Frost", 0, 16, 0.5, (v) => `${v}px`, "Blur inside the body of liquid pills (0px = water-clear)."],
+				["liquidFrost", "Centre Frost", 0, 16, 0.5, (v) => `${v}px`, "Blur inside the body of liquid bars and pills (0px = water-clear)."],
 				["liquidGloss", "Gloss & Bevel", 0, 250, 5, (v) => `${Math.round(v)}%`, "Rim highlight, bevel, and diagonal light sheen brightness."],
 				["liquidSwell", "Hover Swell", 0, 200, 5, (v) => `${Math.round(v)}%`, "Spring wobble intensity on hover/press (0% = off)."],
+				["liquidSidebarBlur", "Control & Button Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on navigation pills, search capsule, profile/back buttons, and pill buttons."],
+				["liquidMainBlur", "Middle Panel Blur", 0, 30, 1, (v) => `${Math.round(v)}px`, "Optional blur on Home, Library, Detail, Browse, and Artist panels (0px = crisp & saves GPU RAM)."],
 			],
 			clear: [
-				["clearTint", "Tint / Darkness", 0, 80, 1, (v) => `${Math.round(v)}%`, "Opacity across clear panels, playbar, toolbar, and sticky headers."],
-				["clearBlur", "Floating Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional light blur on playbar, toolbar, and sticky bars (0px = pure clear)."],
+				["clearTint", "Tint / Darkness", 0, 80, 1, (v) => `${Math.round(v)}%`, "Opacity across clear panels, playbar, top bar, and popovers."],
+				["clearBlur", "Floating Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional light blur on bottom player bar, side panel, popovers, and scrolled top bar (0px = pure clear)."],
+				["clearSidebarBlur", "Control & Button Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional blur on navigation pills, search capsule, profile/back buttons, and pill buttons."],
+				["clearMainBlur", "Middle Panel Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional blur on Home, Library, Detail, Browse, and Artist panels."],
 			],
 		};
 		const RESET_LABELS = { glass: "Reset Frosted", liquid: "Reset Liquid", clear: "Reset Clear" };
@@ -4669,15 +4756,15 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		);
 		addToggle(
 			canvasPlaySub.body,
-			"Keep Background Playing With Sidebar",
-			"Keeps background Canvas & animated album cover playing while the Now Playing / Spicy Lyrics sidebar is open.",
+			"Keep Background Playing With Side Panel",
+			"Keeps background Canvas & animated album cover playing while the SpicyLyrics / Queue side panel is open.",
 			() => eng().keepBgWithSidebar,
 			(v) => setCustomEnginePref("keepBgWithSidebar", v),
 		);
 		addToggle(
 			canvasPlaySub.body,
-			"Suppress Right-Sidebar Duplicate Canvas",
-			"Pauses the Now Playing sidebar's Canvas / animated album cover video to avoid double VP9 decoding.",
+			"Suppress Portal Duplicate Canvas",
+			"Pauses duplicate Canvas video inside the Native Spotify Portal sidebar to avoid double VP9 decoding.",
 			() => eng().suppressSidebarCanvas,
 			(v) => setCustomEnginePref("suppressSidebarCanvas", v),
 		);
@@ -4790,27 +4877,27 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			}
 		};
 
-		addGlassGroup("glass", "Frosted Glass", "Tint opacity, blur strength, acrylic grain, and sidebar/middle blur", [
-			["frostTint", "Tint / Opacity", 10, 90, 1, (v) => `${Math.round(v)}%`, "Background opacity behind frosted panels and pills."],
-			["frostBlur", "Frost Blur", 0, 60, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on playbar, toolbar, sticky headers, and menus."],
+		addGlassGroup("glass", "Frosted Glass", "Tint opacity, blur strength, acrylic grain, and control/panel blur", [
+			["frostTint", "Tint / Opacity", 10, 90, 1, (v) => `${Math.round(v)}%`, "Background opacity behind frosted panels, pills, and bars."],
+			["frostBlur", "Frost Blur", 0, 60, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on bottom player bar, side panel, popovers, Spotlight, and scrolled top bar."],
 			["frostGrain", "Acrylic Grain", 0, 100, 1, (v) => `${Math.round(v)}%`, "Matte Windows Acrylic micro-grain noise texture."],
-			["frostSidebarBlur", "Sidebar Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Blur on left & right sidebars (0px saves ~100–200 MB GPU RAM)."],
-			["frostMainBlur", "Middle Panel Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Blur on the center main view (0px saves GPU RAM)."],
+			["frostSidebarBlur", "Control & Button Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on navigation pills, search capsule, profile/back buttons, and pill buttons (0px saves GPU RAM)."],
+			["frostMainBlur", "Middle Panel Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on Home, Library, Detail, Browse, and Artist panels (0px saves GPU RAM)."],
 		]);
-		addGlassGroup("liquid", "Liquid Glass", "Refraction rim, centre frost, specular gloss, hover swell, and panel blurs", [
+		addGlassGroup("liquid", "Liquid Glass", "Refraction rim, centre frost, specular gloss, hover swell, and control/panel blurs", [
 			["liquidTint", "Tint / Opacity", 0, 75, 1, (v) => `${Math.round(v)}%`, "How clear vs tinted the liquid panels and pills are."],
 			["liquidRefract", "Rim Refraction", 0, 100, 1, (v) => `${Math.round(v)}%`, "Curved edge SVG displacement lens magnification (0% removes SVG filters)."],
-			["liquidFrost", "Centre Frost", 0, 16, 0.5, (v) => `${v}px`, "Blur inside liquid pills (0px = water-clear)."],
+			["liquidFrost", "Centre Frost", 0, 16, 0.5, (v) => `${v}px`, "Blur inside liquid bars and pills (0px = water-clear)."],
 			["liquidGloss", "Gloss & Bevel", 0, 250, 5, (v) => `${Math.round(v)}%`, "Rim highlight, bevel, and diagonal light sheen brightness."],
 			["liquidSwell", "Hover Swell", 0, 200, 5, (v) => `${Math.round(v)}%`, "Spring wobble intensity on hover/press (0% = off)."],
-			["liquidSidebarBlur", "Sidebar Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Blur on left & right sidebars in Liquid Glass (Custom only; default 10px)."],
-			["liquidMainBlur", "Middle Panel Blur", 0, 30, 1, (v) => `${Math.round(v)}px`, "Blur on the center main view in Liquid Glass (Custom only; 0px saves GPU RAM)."],
+			["liquidSidebarBlur", "Control & Button Blur", 0, 40, 1, (v) => `${Math.round(v)}px`, "Backdrop blur on navigation pills, search capsule, profile/back buttons, and pill buttons."],
+			["liquidMainBlur", "Middle Panel Blur", 0, 30, 1, (v) => `${Math.round(v)}px`, "Optional blur on Home, Library, Detail, Browse, and Artist panels (0px = crisp & saves GPU RAM)."],
 		]);
-		addGlassGroup("clear", "Clear", "Darkness tint, floating blur, and optional sidebar/middle panel blur", [
-			["clearTint", "Tint / Darkness", 0, 80, 1, (v) => `${Math.round(v)}%`, "Opacity across clear panels, playbar, toolbar, and sticky headers."],
-			["clearBlur", "Floating Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional light blur on playbar, toolbar, and sticky bars."],
-			["clearSidebarBlur", "Sidebar Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional blur on left & right sidebars in Clear mode (Custom only)."],
-			["clearMainBlur", "Middle Panel Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional blur on the center main view in Clear mode (Custom only)."],
+		addGlassGroup("clear", "Clear", "Darkness tint, floating blur, and optional control/panel blur", [
+			["clearTint", "Tint / Darkness", 0, 80, 1, (v) => `${Math.round(v)}%`, "Opacity across clear panels, playbar, top bar, and popovers."],
+			["clearBlur", "Floating Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional light blur on bottom player bar, side panel, popovers, and scrolled top bar."],
+			["clearSidebarBlur", "Control & Button Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional blur on navigation pills, search capsule, profile/back buttons, and pill buttons."],
+			["clearMainBlur", "Middle Panel Blur", 0, 24, 1, (v) => `${Math.round(v)}px`, "Optional blur on Home, Library, Detail, Browse, and Artist panels."],
 		]);
 
 		// Section 7: Theme, Accent & Glow
@@ -4921,7 +5008,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		addSlider(
 			layoutSpaceSub.body,
 			"Panel Gap",
-			"Spacing between sidebar, main view, and window edges.",
+			"Spacing between Home/Library cards, grids, side panel, and window edges.",
 			0, 24, 1,
 			() => eng().panelGap,
 			(v) => setCustomEnginePref("panelGap", v),
@@ -4931,7 +5018,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		addSlider(
 			layoutSpaceSub.body,
 			"Top Toolbar Height",
-			"Height of the top navigation bar.",
+			"Height of the floating top navigation pill bar and stage clearance.",
 			40, 68, 2,
 			() => eng().toolbarHeight,
 			(v) => setCustomEnginePref("toolbarHeight", v),
@@ -4955,7 +5042,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		addSlider(
 			layoutRadiiSub.body,
 			"Panel Corner Radius",
-			"Roundness of the left library, center view, and right sidebar panels.",
+			"Roundness of launcher cards, tracklist panels, artist hero, side panel, and floating bar.",
 			0, 32, 1,
 			() => eng().panelRadius,
 			(v) => setCustomEnginePref("panelRadius", v),
@@ -5082,19 +5169,18 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		// Section 11: GlassCanvasLauncher UI
 		const launcherSec = addSection(
 			"GlassCanvasLauncher UI",
-			"Console hero, floating dock, drawers, lyrics ribbon, visualizer, and Zen chrome",
+			"Soft Studio OS shell, animated covers, Theater idle immersion, Home modules, and shortcuts",
 			"Launcher",
 			{ id: "launcher", defaultOpen: true },
 		);
-		addToggle(launcherSec.body, "Enable Futuristic Launcher OS", "Replaces stock Spotify with the full-screen 2035 Spatial Audio OS shell (turn off to use native Spotify views).", () => readLauncherPrefs().osMode, (v) => setLauncherPref("osMode", v));
-		addToggle(launcherSec.body, "Console Hero & Quick-Launch Shelves", "Full-bleed glass hero banner with 4 playlist quick-launch tiles on Home.", () => readLauncherPrefs().consoleHero, (v) => setLauncherPref("consoleHero", v));
-		addToggle(launcherSec.body, "Top Floating Dock & Library Drawer", "Replaces the permanent left sidebar with a centered floating dock and slide-over Library drawer.", () => readLauncherPrefs().topDock, (v) => setLauncherPref("topDock", v));
-		addToggle(launcherSec.body, "Slide-Over Queue Drawer", "Floats the Queue / Now Playing sidebar over the Console stage with dual-Canvas sync.", () => readLauncherPrefs().slideOverQueue, (v) => setLauncherPref("slideOverQueue", v));
-		addToggle(launcherSec.body, "Synced Live Lyrics Ribbon", "Lightweight cached lyrics ribbon floating above the player pill (0 Hz when paused).", () => readLauncherPrefs().lyricsRibbon, (v) => setLauncherPref("lyricsRibbon", v));
-		addToggle(launcherSec.body, "Mini-Visualizer Bars", "Accent-tinted animated wave bars inside the floating pill, hero, and Theater stage.", () => readLauncherPrefs().miniVisualizer, (v) => setLauncherPref("miniVisualizer", v));
-		addToggle(launcherSec.body, "Quick Profile & Engine Pill", "Live profile & backdrop switcher pill beside the frameless window controls.", () => readLauncherPrefs().quickProfilePill, (v) => setLauncherPref("quickProfilePill", v));
-		addToggle(launcherSec.body, "Ultra-Minimal Floating Zen", "Generous 26px radii, whisper-thin hairline borders, and recessed secondary controls.", () => readLauncherPrefs().zenChrome, (v) => setLauncherPref("zenChrome", v));
+		addToggle(launcherSec.body, "Enable GlassCanvasLauncher OS", "Replaces stock Spotify with the Soft Studio OS shell (turn off to use native Spotify views).", () => readLauncherPrefs().osMode, (v) => setLauncherPref("osMode", v));
+		addToggle(launcherSec.body, "Animated Album Covers", "Plays looping motion artwork inside the Home hero, Album Detail, and Theater cover boxes.", () => readLauncherPrefs().animatedCovers, (v) => setLauncherPref("animatedCovers", v));
+		addToggle(launcherSec.body, "Theater Auto-Hide (Idle Immersion)", "Hides cursor and playback chrome after 3s of inactivity in Theater stage (keeps Lyrics/Queue open).", () => readLauncherPrefs().theaterAutoHide, (v) => setLauncherPref("theaterAutoHide", v));
+		addToggle(launcherSec.body, "Home Pinned Section", "Shows your Spotify-synced Pinned albums & playlists panel on the Home screen.", () => readLauncherPrefs().showHomePinned, (v) => setLauncherPref("showHomePinned", v));
+		addToggle(launcherSec.body, "Home Up Next Strip", "Shows the horizontal 6-track Up Next preview strip on the Home screen.", () => readLauncherPrefs().showHomeUpNext, (v) => setLauncherPref("showHomeUpNext", v));
+		addToggle(launcherSec.body, "Mini-Visualizer Bars", "Shows accent-tinted animated wave bars on active tracks and Queue Now Playing.", () => readLauncherPrefs().miniVisualizer, (v) => setLauncherPref("miniVisualizer", v));
 		addToggle(launcherSec.body, "Spotlight Command Palette (Ctrl+K)", "Enables Ctrl+K / Cmd+K instant command launcher and live Spotify search.", () => readLauncherPrefs().spotlightShortcut, (v) => setLauncherPref("spotlightShortcut", v));
+		addToggle(launcherSec.body, "Mouse Back / Forward Navigation", "Uses mouse side buttons (and Alt+Left/Right) to navigate back & forward inside the launcher.", () => readLauncherPrefs().mouseNavButtons, (v) => setLauncherPref("mouseNavButtons", v));
 		const lclResetBtn = el("button", "lm-glass-reset-btn", "Reset Launcher UI");
 		lclResetBtn.type = "button";
 		lclResetBtn.addEventListener("click", () => {
@@ -6280,7 +6366,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	}
 
 	// The floating controls drawn in Liquid Glass: they get the optical layer and the swell
-	const GLASS_SURFACES = ".main-globalNav-historyButtons, .main-globalNav-link-icon, .custom-navlinks-scrollable_container, .main-globalNav-searchInputContainer, .main-globalNav-contentRight > .main-actionButtons:not(.main-globalNav-contentRight), .main-globalNav-contentRight .spicetify-topbar-button, [data-testid='user-widget-link'], .main-nowPlayingBar-container";
+	const GLASS_SURFACES = ".main-globalNav-historyButtons, .main-globalNav-link-icon, .custom-navlinks-scrollable_container, .main-globalNav-searchInputContainer, .main-globalNav-contentRight > .main-actionButtons:not(.main-globalNav-contentRight), .main-globalNav-contentRight .spicetify-topbar-button, [data-testid='user-widget-link'], .main-nowPlayingBar-container, #lcl-hud-top .lcl-top-nav-pill, #lcl-hud-top .lcl-top-search, #lcl-hud-top .lcl-profile-btn, #lcl-hud-top .lcl-icon-pill, #lcl-bottom-dock .lcl-bottom-bar";
 
 	// Springs and swell from bilalgursen/liquid-glass (physics.ts and engine.ts' SPRINGS, glass-layer.tsx; MIT,
 	// https://github.com/bilalgursen/liquid-glass). Width and height use different speeds and little damping, so
@@ -6314,9 +6400,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	// Liquid Glass surfaces swell under the pointer (up to 4%, 6px a side) and small ones grow a little more while
 	// pressed. The innermost surface swells: an icon's circle rather than its whole capsule. Not the player: its glass
 	// stays still under the pointer. Off without Liquid Glass, with reduced motion or solid surfaces.
-	const SWELL_SKIP = ".main-nowPlayingBar-container";
+	const SWELL_SKIP = ".main-nowPlayingBar-container, .lcl-bottom-bar";
 	// The player's buttons swell one by one instead, each in its own bubble of glass (user.css)
-	const PLAYER_BUTTONS = ".main-nowPlayingBar-nowPlayingBar button:not([data-testid='cover-art-button'])";
+	const PLAYER_BUTTONS = ".main-nowPlayingBar-nowPlayingBar button:not([data-testid='cover-art-button']), #lcl-os-shell :is(.lcl-tonal-btn, .lcl-tonal-icon-btn, .lcl-btn-primary, .lcl-detail-save-btn, .lcl-pill-chip, .lcl-nav-tab, .lcl-seg-btn, .lcl-qp-chip, .lcl-hero-play-btn, .lcl-bar-play-btn, .lcl-hero-icon-btn, .lcl-bar-icon-btn), #lcl-theater-stage :is(.lcl-np-play-btn, .lcl-np-icon-btn, .lcl-np-skip-btn)";
 	const SWELL_SURFACES = `${GLASS_SURFACES}, ${PLAYER_BUTTONS}`;
 	function startGlassSwell() {
 		const states = new Map();
@@ -6377,7 +6463,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			if (!enabled()) return null;
 			if (!navEl || !navEl.isConnected) navEl = document.getElementById("global-nav-bar");
 			if (!playEl || !playEl.isConnected) playEl = document.querySelector(".Root__now-playing-bar");
-			if (!(navEl?.contains(target) || playEl?.contains(target))) return null;
+			const lclShell = document.getElementById("lcl-os-shell");
+			const lclStage = document.getElementById("lcl-theater-stage");
+			if (!(navEl?.contains(target) || playEl?.contains(target) || lclShell?.contains(target) || lclStage?.contains(target))) return null;
 			const el = target.closest?.(SWELL_SURFACES);
 			return el && !el.matches(SWELL_SKIP) ? el : null;
 		};
@@ -6604,8 +6692,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const isOpticsNodeRelevant = (node) => {
 			if (!node || node.nodeType !== 1 || svg.contains(node)) return false;
 			if (node.closest?.(OPTICS_IGNORE)) return false;
-			if (node.closest?.("#global-nav-bar, .Root__now-playing-bar")) return true;
-			return !!node.querySelector?.("#global-nav-bar, .Root__now-playing-bar");
+			if (node.closest?.("#global-nav-bar, .Root__now-playing-bar, #lcl-hud-top, #lcl-bottom-dock")) return true;
+			return !!node.querySelector?.("#global-nav-bar, .Root__now-playing-bar, #lcl-hud-top, #lcl-bottom-dock");
 		};
 		let scopedOptics = false;
 		const observer = new MutationObserver((records) => {
@@ -6644,10 +6732,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				if (!svg.isConnected) document.body.append(svg);
 				const navEl = document.getElementById("global-nav-bar");
 				const playEl = document.querySelector(".Root__now-playing-bar");
-				if (navEl && playEl) {
+				const lclTop = document.getElementById("lcl-hud-top");
+				const lclDock = document.getElementById("lcl-bottom-dock");
+				if (navEl && playEl && lclTop && lclDock) {
 					scopedOptics = true;
 					observer.observe(navEl, { childList: true, subtree: true });
 					observer.observe(playEl, { childList: true, subtree: true });
+					observer.observe(lclTop, { childList: true, subtree: true });
+					observer.observe(lclDock, { childList: true, subtree: true });
 				} else {
 					scopedOptics = false;
 					observer.observe(document.body, { childList: true, subtree: true });
@@ -6656,11 +6748,15 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			} else if (want && observing && !scopedOptics) {
 				const navEl = document.getElementById("global-nav-bar");
 				const playEl = document.querySelector(".Root__now-playing-bar");
-				if (navEl && playEl) {
+				const lclTop = document.getElementById("lcl-hud-top");
+				const lclDock = document.getElementById("lcl-bottom-dock");
+				if (navEl && playEl && lclTop && lclDock) {
 					scopedOptics = true;
 					observer.disconnect();
 					observer.observe(navEl, { childList: true, subtree: true });
 					observer.observe(playEl, { childList: true, subtree: true });
+					observer.observe(lclTop, { childList: true, subtree: true });
+					observer.observe(lclDock, { childList: true, subtree: true });
 				}
 			} else if (!want && observing) {
 				observer.disconnect();
@@ -6715,7 +6811,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					entries.set(el, { filter, image, softBlur, displacement, key: null, boxKey: null, frost: null });
 					resize.observe(el);
 				}
-				update(el, entries.get(el), rect, borderRadius, refract, frost);
+				const elFrost = el.closest?.("#lcl-hud-top") ? Math.round((prefs.liquidSidebarBlur * 0.45) * 10) / 10 : frost;
+				update(el, entries.get(el), rect, borderRadius, refract, elFrost);
 			}
 		}
 		let opticsTimer = 0;
@@ -6724,11 +6821,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		}
 		function scheduleOptics() {
 			// Instant update for Centre Frost (no bitmap rebuild); debounce Rim Refraction bitmap rebuilds while dragging
-			const frost = glassPrefs().liquidFrost;
-			for (const [, entry] of entries) {
-				if (entry.frost !== frost) {
-					entry.frost = frost;
-					entry.softBlur.setAttribute("stdDeviation", String(frost));
+			const prefs = glassPrefs();
+			const frost = prefs.liquidFrost;
+			const ctrlFrost = Math.round((prefs.liquidSidebarBlur * 0.45) * 10) / 10;
+			for (const [el, entry] of entries) {
+				const elFrost = el.closest?.("#lcl-hud-top") ? ctrlFrost : frost;
+				if (entry.frost !== elFrost) {
+					entry.frost = elFrost;
+					entry.softBlur.setAttribute("stdDeviation", String(elFrost));
 				}
 			}
 			if (opticsTimer) clearTimeout(opticsTimer);
@@ -10358,8 +10458,13 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		libAutoReindexTimer: 0,
 		artistPayload: null,
 		artistCache: new Map(),
+		trackMetaCache: new Map(),
 		artistPendingMap: new Map(),
 		motionCoverPending: new Map(),
+		lastFetchedNativeSig: "",
+		ignoreNativePinUntil: 0,
+		nativePinEventBound: false,
+		nativePinSyncTimer: 0,
 		artistReqSeq: 0,
 		artistLogoCache: new Map(),
 		artistNameUriCache: new Map(),
@@ -10954,6 +11059,11 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			});
 		}
 
+		const nativeSig = out.map((it) => normPinUri(it.uri)).filter(Boolean).join("|");
+		if (nativeSig && lclState.lastFetchedNativeSig && nativeSig !== lclState.lastFetchedNativeSig) {
+			writePinnedOrder(filtered.map((it) => normPinUri(it.uri)).filter(Boolean));
+		}
+		lclState.lastFetchedNativeSig = nativeSig;
 		lclState.pinned = applyPinnedOrder(filtered);
 		return lclState.pinned;
 	}
@@ -11585,6 +11695,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			function isMotionCoverAllowed() {
 				if (document.hidden || lclState.portal) return false;
 				try {
+					if (typeof readLauncherPrefs === "function" && readLauncherPrefs().animatedCovers === false) return false;
+				} catch {}
+				try {
+					if (typeof activeEngineConfig === "function" && activeEngineConfig().motionArtworkEnabled === false) return false;
+				} catch {}
+				try {
 					if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return false;
 				} catch {}
 				if (safe(() => perfProfile?.()) === "max-saver") return false;
@@ -12071,6 +12187,27 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 			}
 
+			function playOrRestartTrack(uri, contextUri, uid) {
+				if (!uri) return;
+				const curUri = safePlayer(() => currentItem()?.uri, "");
+				if (curUri === uri && (!contextUri || isCollectionContextActive(contextUri))) {
+					safe(() => Spicetify.Player?.seek?.(0));
+					if (!safePlayer(() => Spicetify.Player?.isPlaying?.(), false)) {
+						if (typeof Spicetify.Player?.play === "function") safe(() => Spicetify.Player.play());
+						else if (typeof Spicetify.Platform?.PlayerAPI?.resume === "function") safe(() => Spicetify.Platform.PlayerAPI.resume());
+						else safe(() => Spicetify.Player?.togglePlay?.());
+					}
+					return;
+				}
+				syncActiveTrackIndicators(uri);
+				if (contextUri && Spicetify.Player?.playUri) {
+					const skipTo = uid ? { uri, uid } : { uri };
+					safe(() => Spicetify.Player.playUri(contextUri, {}, { skipTo }));
+				} else {
+					safe(() => Spicetify.Player?.playUri?.(uri));
+				}
+			}
+
 			function makeTrackRow({ idx, uri, uid, title, artist, artists, albumUri, albumName, image, durationMs, contextUri, metaNote, playcount, highlighted }) {
 				const isActive = Boolean(uri && safePlayer(() => currentItem()?.uri, "") === uri);
 				const hasPlays = Number(playcount) > 0;
@@ -12152,17 +12289,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				const playThis = () => {
 					clearTrackHighlights();
 					safe(() => recordCurrentCollectionProgress(true));
-					if (uri && safePlayer(() => currentItem()?.uri, "") === uri && (!contextUri || isCollectionContextActive(contextUri))) {
-						safe(() => Spicetify.Player?.togglePlay?.());
-						return;
-					}
-					if (uri) syncActiveTrackIndicators(uri);
-					if (contextUri && uri && Spicetify.Player?.playUri) {
-						const skipTo = uid ? { uri, uid } : { uri };
-						safe(() => Spicetify.Player.playUri(contextUri, {}, { skipTo }));
-					} else if (uri) {
-						safe(() => Spicetify.Player?.playUri?.(uri));
-					}
+					playOrRestartTrack(uri, contextUri, uid);
 				};
 				row.addEventListener("pointerdown", () => {
 					if (!row.classList.contains("is-highlighted")) clearTrackHighlights();
@@ -12523,8 +12650,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						image: tr.image,
 						trackUri: tr.uri,
 						active: Boolean(curUri && tr.uri === curUri),
-						onOpen: () => Spicetify.Player?.playUri?.(tr.uri),
-						onPlay: () => Spicetify.Player?.playUri?.(tr.uri),
+						onOpen: () => playOrRestartTrack(tr.uri),
+						onPlay: () => playOrRestartTrack(tr.uri),
 					}));
 				}
 				recShelf.hidden = lclState.recentTracks.length === 0;
@@ -13536,7 +13663,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				playBtn.type = "button";
 				playBtn.className = "lcl-btn-primary";
 				playBtn.textContent = "Play";
-				playBtn.addEventListener("click", (e) => { e.stopPropagation(); if (top.type === "album" || top.type === "playlist") { toggleOrPlayCollection(top.uri); } else { safe(() => Spicetify.Player?.playUri?.(top.uri)); } });
+				playBtn.addEventListener("click", (e) => { e.stopPropagation(); if (top.type === "album" || top.type === "playlist") { toggleOrPlayCollection(top.uri); } else if (top.type === "track") { playOrRestartTrack(top.uri); } else { safe(() => Spicetify.Player?.playUri?.(top.uri)); } });
 				if (top.type === "track" && top.uri) {
 					card.dataset.trackUri = top.uri;
 					if (safePlayer(() => currentItem()?.uri, "") === top.uri) card.classList.add("is-active");
@@ -13551,7 +13678,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 				card.append(visual, meta, playBtn);
 				card.addEventListener("click", () => {
-					if (top.type === "track") { if (top.uri) syncActiveTrackIndicators(top.uri); safe(() => Spicetify.Player?.playUri?.(top.uri)); }
+					if (top.type === "track") { playOrRestartTrack(top.uri); }
 					else if (top.type === "artist") openView("artist", { uri: top.uri, name: top.name, image: top.image });
 					else openView("detail", { type: top.type, uri: top.uri, name: top.name, image: top.image, subtitle: top.subtitle });
 				});
@@ -13985,7 +14112,44 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				safe(requestLibraryRender);
 			}
 
-			function commitPinnedReorder(newSubsetUris) {
+			async function syncPinnedMoveToSpotify(movedUri, fullNextList) {
+				const canonMoved = canonicalCollectionUri(movedUri);
+				const libApi = Spicetify.Platform?.LibraryAPI;
+				if (!canonMoved || typeof libApi?.pin !== "function") return false;
+				const custom = readCustomPins();
+				const customOnlySet = new Set((custom.added || []).map((x) => canonicalCollectionUri(x?.uri)).filter(Boolean));
+				if (customOnlySet.has(canonMoved)) return false;
+				const nativeOrder = (fullNextList || []).map((x) => canonicalCollectionUri(x?.uri)).filter((u) => u && !customOnlySet.has(u));
+				const idx = nativeOrder.indexOf(canonMoved);
+				if (idx === -1) return false;
+				const posCandidates = [];
+				if (idx === 0) {
+					if (nativeOrder.length > 1) posCandidates.push({ before: { uri: nativeOrder[1] } });
+					posCandidates.push({ before: "start" });
+				} else {
+					posCandidates.push({ after: { uri: nativeOrder[idx - 1] } });
+					if (idx < nativeOrder.length - 1) posCandidates.push({ before: { uri: nativeOrder[idx + 1] } });
+				}
+				lclState.ignoreNativePinUntil = Date.now() + 900;
+				for (const pos of posCandidates) {
+					try {
+						await libApi.pin(canonMoved, pos);
+						return true;
+					} catch {}
+				}
+				if (typeof libApi._your_library?.movePin === "function") {
+					try {
+						const payload = idx === 0
+							? (nativeOrder.length > 1 ? { uri: canonMoved, beforeUri: nativeOrder[1] } : { uri: canonMoved, first: true })
+							: { uri: canonMoved, afterUri: nativeOrder[idx - 1] };
+						await libApi._your_library.movePin(payload);
+						return true;
+					} catch {}
+				}
+				return false;
+			}
+
+			function commitPinnedReorder(newSubsetUris, movedUri) {
 				const ordered = [];
 				const subsetSet = new Set();
 				for (const u of newSubsetUris || []) {
@@ -14009,10 +14173,15 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				if (replacement.length !== slots.length) return;
 				const next = current.slice();
 				for (let k = 0; k < slots.length; k++) next[slots[k]] = replacement[k];
+				const prevSig = current.map((x) => canonicalCollectionUri(x?.uri)).join("|");
+				const nextSig = next.map((x) => canonicalCollectionUri(x?.uri)).join("|");
 				lclState.pinned = next;
 				writePinnedOrder(next.map((x) => canonicalCollectionUri(x?.uri)).filter(Boolean));
 				safe(renderHomePinned);
 				safe(requestLibraryRender);
+				if (prevSig !== nextSig && movedUri) {
+					syncPinnedMoveToSpotify(movedUri, next).catch(() => {});
+				}
 			}
 
 			function attachPinnedDragReorder(gridEl, itemSelector, variant) {
@@ -14199,7 +14368,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							const scrollDy = (Number(osStage?.scrollTop) || 0) - startScrollTop;
 							const finish = () => {
 								resetVisuals();
-								commitPinnedReorder(finalOrder);
+								commitPinnedReorder(finalOrder, draggedUri);
 							};
 							if (reducedMotion() || dest.width <= 0) {
 								finish();
@@ -14248,15 +14417,29 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				const apis = [Spicetify.Platform?.LibraryAPI, Spicetify.Platform?.RootlistAPI].filter(Boolean);
 				let nativeSynced = false;
 				let lastErr = null;
+				const customOnlySet = new Set((readCustomPins().added || []).map((x) => canonicalCollectionUri(x?.uri)).filter(Boolean));
+				const firstOtherNative = shouldPin
+					? (lclState.pinned.map((x) => canonicalCollectionUri(x?.uri)).find((u) => u && u !== canon && !customOnlySet.has(u)) || "")
+					: "";
+				const pinPos = firstOtherNative ? { before: { uri: firstOtherNative } } : { before: "start" };
+				lclState.ignoreNativePinUntil = Date.now() + 900;
 				for (const api of apis) {
 					for (const name of methods) {
 						if (typeof api[name] !== "function") continue;
-						const attempts = [
-							() => api[name](canon),
-							() => api[name]({ uri: canon }),
-							() => api[name]({ uris: [canon] }),
-							() => api[name]([canon]),
-						];
+						const attempts = (shouldPin && name === "pin" && api === Spicetify.Platform?.LibraryAPI)
+							? [
+								() => api[name](canon, pinPos),
+								() => api[name](canon),
+								() => api[name]({ uri: canon }),
+								() => api[name]({ uris: [canon] }),
+								() => api[name]([canon]),
+							]
+							: [
+								() => api[name](canon),
+								() => api[name]({ uri: canon }),
+								() => api[name]({ uris: [canon] }),
+								() => api[name]([canon]),
+							];
 						for (const fn of attempts) {
 							try {
 								await fn();
@@ -14508,44 +14691,408 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				syncCollectionPlayButtons();
 				safe(syncActiveMotionCovers);
 
+				const decodeLocalTrackUri = (rawUri) => {
+					const raw = String(rawUri || "");
+					if (!raw.startsWith("spotify:local:")) return { title: "", artist: "", durationMs: 0 };
+					const parts = raw.split(":");
+					const dec = (s) => {
+						if (!s) return "";
+						const norm = String(s).replace(/\+/g, " ");
+						try { return decodeURIComponent(norm).trim(); } catch { return norm.trim(); }
+					};
+					const durSec = Number(parts[5]);
+					return {
+						artist: dec(parts[2]),
+						title: dec(parts[4]),
+						durationMs: Number.isFinite(durSec) && durSec > 0 ? Math.round(durSec * 1000) : 0,
+					};
+				};
+				const trackIdToHex = (id) => {
+					const raw = String(id || "").trim();
+					if (!/^[0-9A-Za-z]{22}$/.test(raw)) return null;
+					const fromUri = safe(() => Spicetify.URI?.idToHex?.(raw));
+					if (fromUri && /^[0-9a-f]{32}$/i.test(fromUri)) return fromUri.toLowerCase();
+					if (typeof base62ToHex === "function") {
+						const h = safe(() => base62ToHex(raw));
+						if (h && /^[0-9a-f]{32}$/i.test(h)) return h.toLowerCase();
+					}
+					try {
+						const alpha = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+						let value = 0n;
+						for (let i = 0; i < raw.length; i++) {
+							const digit = alpha.indexOf(raw[i]);
+							if (digit === -1) return null;
+							value = value * 62n + BigInt(digit);
+						}
+						return value.toString(16).padStart(32, "0");
+					} catch {
+						return null;
+					}
+				};
+				const fetchSpclientJson = async (url) => {
+					if (typeof getSpotifyAccessToken === "function" && typeof fetch === "function") {
+						try {
+							const token = await getSpotifyAccessToken();
+							if (token) {
+								const headers = { Accept: "application/json", Authorization: "Bearer " + token };
+								if (Spicetify.Platform?.version) headers["Spotify-App-Version"] = Spicetify.Platform.version;
+								if (Spicetify.Platform?.PlatformData?.app_platform) headers["App-Platform"] = Spicetify.Platform.PlatformData.app_platform;
+								const res = await fetch(url, { headers });
+								if (res && res.ok) return await res.json();
+							}
+						} catch {}
+					}
+					if (Spicetify.CosmosAsync?.get) {
+						try { return await Spicetify.CosmosAsync.get(url); } catch {}
+					}
+					return null;
+				};
+				const cleanTrackTitle = (v) => {
+					const s = String(v || "").trim();
+					if (!s || /^(unavailable(\s+track)?|unknown\s+track)$/i.test(s)) return "";
+					return s;
+				};
+				const rawTrackName = (t) => {
+					if (!t || typeof t !== "object") return "";
+					const candidates = [
+						t.name, t.title, t.metadata?.title, t.metadata?.name,
+						t.track?.name, t.track?.title, t.item?.name, t.item?.title,
+						t.itemV2?.data?.name, t.data?.name, t.originalTitle,
+						t.localTrack?.name, t.linkedFrom?.name,
+					];
+					for (const c of candidates) {
+						const cleaned = cleanTrackTitle(c);
+						if (cleaned) return cleaned;
+					}
+					const localTitle = decodeLocalTrackUri(t.uri || t.track?.uri || t.item?.uri).title;
+					return cleanTrackTitle(localTitle);
+				};
+				const isRawTrackUnavailable = (t) => {
+					if (!t || typeof t !== "object") return true;
+					if (t.__typename === "RestrictedContent" || t.__typename === "NotFound") return true;
+					if (t.playability?.playable === false) return true;
+					if (t.isPlayable === false || t.is_playable === false || t.playable === false) return true;
+					if (t.isLocal === true && t.isLocallyPlayable === false && t.isPlayable !== true) return true;
+					if (Boolean(t.restrictions?.reason)) return true;
+					if (Array.isArray(t.available_markets) && t.available_markets.length === 0 && t.is_playable !== true && t.playable !== true) return true;
+					if (!rawTrackName(t)) return true;
+					return false;
+				};
 				let tracks = [];
+				let unavailableTracks = [];
+				let restPlaylistFetched = false;
+				let restAlbumFetched = false;
+				const ingestRawTrack = (raw, mapped) => {
+					const name = rawTrackName(raw);
+					const trackUri = mapped?.uri || raw?.uri || raw?.track?.uri || raw?.item?.uri || "";
+					if (isRawTrackUnavailable(raw)) {
+						const localMeta = decodeLocalTrackUri(trackUri);
+						unavailableTracks.push({
+							uri: trackUri,
+							title: name || cleanTrackTitle(localMeta.title) || "",
+							artist: mapped?.artist || localMeta.artist || "",
+							durationMs: mapped?.durationMs || localMeta.durationMs || 0,
+							rawIndex: typeof mapped?.rawIndex === "number" ? mapped.rawIndex : -1,
+							discNumber: Number(mapped?.discNumber || raw?.discNumber || raw?.disc_number || 0) || 0,
+							trackNumber: Number(mapped?.trackNumber || raw?.trackNumber || raw?.track_number || 0) || 0,
+							gidHex: "",
+						});
+						return;
+					}
+					if (!mapped?.uri || !name) return;
+					tracks.push({ ...mapped, title: name });
+				};
+				const applyResolvedMeta = (ut, resolvedTitle, resolvedArtist, resolvedDuration) => {
+					const cleaned = cleanTrackTitle(resolvedTitle);
+					if (!cleaned) return false;
+					ut.title = cleaned;
+					if (!ut.artist && resolvedArtist) ut.artist = String(resolvedArtist).trim();
+					if (!ut.durationMs && Number(resolvedDuration) > 0) ut.durationMs = Number(resolvedDuration);
+					if (ut.uri && lclState.trackMetaCache) {
+						setCappedMap(lclState.trackMetaCache, ut.uri, {
+							title: ut.title,
+							artist: ut.artist || "",
+							durationMs: ut.durationMs || 0,
+						}, 500);
+					}
+					return true;
+				};
+				const runPool = async (items, limit, fn) => {
+					let cursor = 0;
+					const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+						while (cursor < items.length) {
+							const idx = cursor++;
+							await fn(items[idx], idx);
+						}
+					});
+					await Promise.all(workers);
+				};
+				const resolveUnavailableTracks = async (uri, id) => {
+					if (!unavailableTracks.some((ut) => !ut.title)) return;
+					// Tier 0: LRU trackMetaCache (0 ms)
+					if (lclState.trackMetaCache) {
+						for (const ut of unavailableTracks) {
+							if (ut.title || !ut.uri) continue;
+							const cached = lclState.trackMetaCache.get(ut.uri);
+							if (cached?.title) applyResolvedMeta(ut, cached.title, cached.artist, cached.durationMs);
+						}
+					}
+					// Tier 1: Batched GraphQL decorateContextTracks (chunks of 50)
+					if (unavailableTracks.some((ut) => !ut.title) && Spicetify.GraphQL?.Request) {
+						const DEC_DEF = Spicetify.GraphQL?.Definitions?.decorateContextTracks || {
+							name: "decorateContextTracks",
+							operation: "query",
+							sha256Hash: "383de00240775c39a6afe0b1055dc562b2a3930894201f9762f3fc32a74971c7",
+							value: null,
+						};
+						const needUris = [];
+						for (const ut of unavailableTracks) {
+							if (!ut.title && String(ut.uri || "").startsWith("spotify:track:") && !needUris.includes(ut.uri)) {
+								needUris.push(ut.uri);
+							}
+						}
+						for (let i = 0; i < needUris.length; i += 50) {
+							const chunk = needUris.slice(i, i + 50);
+							try {
+								const decRes = await Spicetify.GraphQL.Request(DEC_DEF, { uris: chunk });
+								const list = decRes?.data?.tracks || decRes?.tracks || [];
+								const byUri = new Map();
+								for (const mt of list) {
+									if (!mt?.uri) continue;
+									const nm = cleanTrackTitle(mt.name);
+									if (nm) byUri.set(mt.uri, mt);
+								}
+								for (const ut of unavailableTracks) {
+									if (ut.title || !byUri.has(ut.uri)) continue;
+									const mt = byUri.get(ut.uri);
+									const artStr = Array.isArray(mt.artists?.items)
+										? mt.artists.items.map((a) => a?.profile?.name || a?.name).filter(Boolean).join(", ")
+										: (Array.isArray(mt.artists) ? mt.artists.map((a) => a?.name).filter(Boolean).join(", ") : "");
+									applyResolvedMeta(ut, mt.name, artStr, mt.duration?.totalMilliseconds || mt.duration_ms || 0);
+								}
+							} catch {}
+						}
+					}
+					// Tier 2: Fixed Web API v1/tracks?ids= (real commas, chunks of 50)
+					if (unavailableTracks.some((ut) => !ut.title) && Spicetify.CosmosAsync?.get) {
+						const missingIds = [];
+						for (const ut of unavailableTracks) {
+							if (!ut.title && String(ut.uri || "").startsWith("spotify:track:")) {
+								const tid = String(ut.uri).split(":")[2];
+								if (tid && !missingIds.includes(tid)) missingIds.push(tid);
+							}
+						}
+						for (let i = 0; i < missingIds.length; i += 50) {
+							const chunk = missingIds.slice(i, i + 50);
+							try {
+								const metaRes = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/tracks?ids=" + chunk.map(encodeURIComponent).join(","));
+								const byUri = new Map();
+								for (const mt of (metaRes?.tracks || [])) {
+									if (mt?.uri && cleanTrackTitle(mt.name)) byUri.set(mt.uri, mt);
+								}
+								for (const ut of unavailableTracks) {
+									if (ut.title || !byUri.has(ut.uri)) continue;
+									const mt = byUri.get(ut.uri);
+									const artStr = Array.isArray(mt.artists) ? mt.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
+									applyResolvedMeta(ut, mt.name, artStr, mt.duration_ms || 0);
+								}
+							} catch {}
+						}
+					}
+					// Tier 3: Album / Playlist catalog cross-check (recovers RestrictedContent even with no URI)
+					if (unavailableTracks.some((ut) => !ut.title)) {
+						if (payload.type === "album" && id) {
+							if (!restAlbumFetched && Spicetify.CosmosAsync?.get) {
+								restAlbumFetched = true;
+								try {
+									const alRes = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/albums/" + encodeURIComponent(id));
+									const alItems = Array.isArray(alRes?.tracks?.items) ? alRes.tracks.items : [];
+									const byUri = new Map();
+									const byPos = new Map();
+									for (let i = 0; i < alItems.length; i++) {
+										const t = alItems[i];
+										if (!t) continue;
+										if (t.uri) byUri.set(t.uri, t);
+										const dn = Number(t.disc_number || 1) || 1;
+										const tn = Number(t.track_number || 0) || 0;
+										if (tn > 0) byPos.set(dn + ":" + tn, t);
+									}
+									for (const ut of unavailableTracks) {
+										if (ut.title) continue;
+										let match = (ut.uri && byUri.get(ut.uri)) || null;
+										if (!match && ut.trackNumber > 0) {
+											match = byPos.get((ut.discNumber || 1) + ":" + ut.trackNumber) || null;
+										}
+										if (!match && ut.rawIndex >= 0 && ut.rawIndex < alItems.length) {
+											match = alItems[ut.rawIndex] || null;
+										}
+										if (!match) continue;
+										if (!ut.uri && match.uri) ut.uri = match.uri;
+										const artStr = Array.isArray(match.artists) ? match.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
+										applyResolvedMeta(ut, match.name, artStr, match.duration_ms || 0);
+									}
+								} catch {}
+							}
+							if (unavailableTracks.some((ut) => !ut.title)) {
+								const albumGid = trackIdToHex(id);
+								if (albumGid) {
+									const alMeta = await fetchSpclientJson("https://spclient.wg.spotify.com/metadata/4/album/" + albumGid);
+									const flat = [];
+									let flatIdx = 0;
+									for (const disc of (Array.isArray(alMeta?.disc) ? alMeta.disc : [])) {
+										const discNum = Number(disc?.number || 1) || 1;
+										const discTracks = Array.isArray(disc?.track) ? disc.track : [];
+										for (let ti = 0; ti < discTracks.length; ti++) {
+											const t = discTracks[ti];
+											if (!t) continue;
+											const trackNum = Number(t.number || (ti + 1)) || (ti + 1);
+											const artStr = Array.isArray(t.artist) ? t.artist.map((a) => a?.name).filter(Boolean).join(", ") : "";
+											const gid = typeof t.gid === "string" && /^[0-9a-f]{32}$/i.test(t.gid) ? t.gid.toLowerCase() : "";
+											flat.push({ discNum, trackNum, idx: flatIdx++, gid, uri: t.uri || "", name: t.name || "", artist: artStr, duration: t.duration || 0 });
+										}
+									}
+									if (flat.length) {
+										const byUri = new Map();
+										const byPos = new Map();
+										for (const ft of flat) {
+											if (ft.uri) byUri.set(ft.uri, ft);
+											byPos.set(ft.discNum + ":" + ft.trackNum, ft);
+										}
+										for (const ut of unavailableTracks) {
+											if (ut.title) continue;
+											let match = (ut.uri && byUri.get(ut.uri)) || null;
+											if (!match && ut.trackNumber > 0) {
+												match = byPos.get((ut.discNumber || 1) + ":" + ut.trackNumber) || null;
+											}
+											if (!match && ut.rawIndex >= 0 && ut.rawIndex < flat.length) {
+												match = flat[ut.rawIndex] || null;
+											}
+											if (!match) continue;
+											if (!ut.gidHex && match.gid) ut.gidHex = match.gid;
+											if (!ut.uri && match.uri) ut.uri = match.uri;
+											applyResolvedMeta(ut, match.name, match.artist, match.duration);
+										}
+									}
+								}
+							}
+						} else if (payload.type === "playlist" && id && !restPlaylistFetched && Spicetify.CosmosAsync?.get) {
+							restPlaylistFetched = true;
+							try {
+								const plRest = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/playlists/" + encodeURIComponent(id) + "/tracks?limit=100");
+								const plItems = Array.isArray(plRest?.items) ? plRest.items : [];
+								const byUri = new Map();
+								for (let i = 0; i < plItems.length; i++) {
+									const t = plItems[i]?.track;
+									if (t?.uri) byUri.set(t.uri, t);
+								}
+								for (const ut of unavailableTracks) {
+									if (ut.title) continue;
+									let match = (ut.uri && byUri.get(ut.uri)) || null;
+									if (!match && ut.rawIndex >= 0 && ut.rawIndex < plItems.length) {
+										match = plItems[ut.rawIndex]?.track || null;
+									}
+									if (!match) continue;
+									if (!ut.uri && match.uri) ut.uri = match.uri;
+									const artStr = Array.isArray(match.artists) ? match.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
+									applyResolvedMeta(ut, match.name, artStr, match.duration_ms || 0);
+								}
+							} catch {}
+						}
+					}
+					// Tier 4: Internal Spotify spclient metadata/4/track/<gid> (no market filter)
+					const tier4Targets = unavailableTracks
+						.filter((ut) => !ut.title && (ut.gidHex || String(ut.uri || "").startsWith("spotify:track:")))
+						.slice(0, 30);
+					if (tier4Targets.length) {
+						await runPool(tier4Targets, 6, async (ut) => {
+							if (ut.title) return;
+							const gid = ut.gidHex || trackIdToHex(String(ut.uri).split(":")[2]);
+							if (!gid) return;
+							let meta = await fetchSpclientJson("https://spclient.wg.spotify.com/metadata/4/track/" + gid);
+							if (!cleanTrackTitle(meta?.name)) {
+								meta = await fetchSpclientJson("https://spclient.wg.spotify.com/metadata/4/track/" + gid + "?market=from_token");
+							}
+							if (!meta) return;
+							const artStr = Array.isArray(meta.artist) ? meta.artist.map((a) => a?.name).filter(Boolean).join(", ") : "";
+							applyResolvedMeta(ut, meta.name, artStr, meta.duration || 0);
+						});
+					}
+					// Tier 5: Single-item GraphQL fallback (getTrackName / getTrack / getEpisodeName)
+					const tier5Targets = unavailableTracks
+						.filter((ut) => !ut.title && (String(ut.uri || "").startsWith("spotify:track:") || String(ut.uri || "").startsWith("spotify:episode:")))
+						.slice(0, 20);
+					if (tier5Targets.length && Spicetify.GraphQL?.Request) {
+						const TRACK_NAME_DEF = Spicetify.GraphQL?.Definitions?.getTrackName || { name: "getTrackName", operation: "query", sha256Hash: "3dee761788854e8dd9239e13ce0d712da031fb8c2036f096a1c765062b410660", value: null };
+						const GET_TRACK_DEF = Spicetify.GraphQL?.Definitions?.getTrack || { name: "getTrack", operation: "query", sha256Hash: "e7b1bf4e95cb3d733d48b442f93006e9712fd504e8b88d7a82e6e3bac9306a6b", value: null };
+						const EPISODE_NAME_DEF = Spicetify.GraphQL?.Definitions?.getEpisodeName || { name: "getEpisodeName", operation: "query", sha256Hash: "508f9db2e7dc340c338950dc67a6045ee1406703646f23b760986fa689c239b1", value: null };
+						await runPool(tier5Targets, 6, async (ut) => {
+							if (ut.title) return;
+							const u = String(ut.uri || "");
+							try {
+								if (u.startsWith("spotify:episode:")) {
+									const epRes = await Spicetify.GraphQL.Request(EPISODE_NAME_DEF, { uri: u });
+									const epName = epRes?.data?.episodeUnionV2?.name || epRes?.data?.episodeUnion?.name || "";
+									applyResolvedMeta(ut, epName, "", 0);
+								} else if (u.startsWith("spotify:track:")) {
+									const tnRes = await Spicetify.GraphQL.Request(TRACK_NAME_DEF, { uri: u });
+									const tu = tnRes?.data?.trackUnion;
+									if (!applyResolvedMeta(ut, tu?.name || "", "", 0)) {
+										const gtRes = await Spicetify.GraphQL.Request(GET_TRACK_DEF, { uri: u });
+										const gtu = gtRes?.data?.trackUnion;
+										const artStr = Array.isArray(gtu?.artists?.items) ? gtu.artists.items.map((a) => a?.profile?.name || a?.name).filter(Boolean).join(", ") : "";
+										applyResolvedMeta(ut, gtu?.name || "", artStr, gtu?.duration?.totalMilliseconds || 0);
+									}
+								}
+							} catch {}
+						});
+					}
+				};
 				let albumArtists = [];
 				try {
 					const uri = payload.uri || "";
+					const entityId = uri.split(":")[2] || "";
 					if (payload.type === "playlist" && uri.startsWith("spotify:playlist:")) {
-						const id = uri.split(":")[2];
 						const plRes = await Spicetify.Platform?.PlaylistAPI?.getContents?.(uri, { limit: 100 }).catch(() => null);
 						if (plRes?.items?.length) {
-							tracks = plRes.items.map((t) => ({
-								uri: t.uri,
-								uid: t.uid || "",
-								title: t.name || "Track",
-								artist: t.artists?.map((a) => a.name).join(", ") || "",
-								artists: extractTrackArtists(t),
-								albumUri: t.album?.uri || "",
-								albumName: t.album?.name || "",
-								image: pickBestImage(t.album?.images, 160),
-								durationMs: t.duration?.milliseconds || t.duration_ms || 0,
-							})).filter((t) => t.uri);
+							for (let i = 0; i < plRes.items.length; i++) {
+								const t = plRes.items[i];
+								ingestRawTrack(t, {
+									uri: t?.uri || "",
+									uid: t?.uid || "",
+									artist: t?.artists?.map((a) => a.name).join(", ") || "",
+									artists: extractTrackArtists(t),
+									albumUri: t?.album?.uri || "",
+									albumName: t?.album?.name || "",
+									image: pickBestImage(t?.album?.images, 160),
+									durationMs: t?.duration?.milliseconds || t?.duration_ms || 0,
+									rawIndex: i,
+									discNumber: t?.discNumber || t?.disc_number || 0,
+									trackNumber: t?.trackNumber || t?.track_number || 0,
+								});
+							}
 						} else if (Spicetify.CosmosAsync?.get) {
-							const res = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}/tracks?limit=100`);
-							tracks = (res?.items || []).map((e) => {
+							restPlaylistFetched = true;
+							const res = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/playlists/${encodeURIComponent(entityId)}/tracks?limit=100`);
+							const items = res?.items || [];
+							for (let i = 0; i < items.length; i++) {
+								const e = items[i];
 								const t = e?.track;
-								if (!t?.uri) return null;
-								return {
-									uri: t.uri,
-									title: t.name,
+								if (!t) continue;
+								ingestRawTrack(t, {
+									uri: t.uri || "",
 									artist: t.artists?.map((a) => a.name).join(", ") || "",
 									artists: extractTrackArtists(t),
 									albumUri: t.album?.uri || "",
 									albumName: t.album?.name || "",
 									image: pickBestImage(t.album?.images, 160),
 									durationMs: t.duration_ms || 0,
-								};
-							}).filter(Boolean);
+									rawIndex: i,
+									discNumber: t.disc_number || 0,
+									trackNumber: t.track_number || 0,
+								});
+							}
 						}
 					} else if (payload.type === "album" && uri.startsWith("spotify:album:")) {
-						const id = uri.split(":")[2];
 						const GET_ALBUM_DEF = Spicetify.GraphQL?.Definitions?.getAlbum || { name: "getAlbum", operation: "query", sha256Hash: "0b6ce3511e1b02e4a40fa95440f992acbe85080eb308af9194322d708fc1914f", value: null };
 						if (Spicetify.GraphQL?.Request) {
 							try {
@@ -14555,65 +15102,133 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 								albumArtists = extractTrackArtists(al);
 								const gqlCover = pickBestImage(al?.coverArt?.sources, 300);
 								if (gqlCover && !art.src) art.src = gqlCover;
-								tracks = (al?.tracksV2?.items || al?.tracks?.items || []).map((item) => {
+								const gqlItems = al?.tracksV2?.items || al?.tracks?.items || [];
+								for (let i = 0; i < gqlItems.length; i++) {
+									const item = gqlItems[i];
 									const t = item?.track || item;
-									if (!t?.uri) return null;
+									if (!t) continue;
 									const tArtists = extractTrackArtists(t);
-									return {
-										uri: t.uri,
-										title: t.name || "Track",
+									ingestRawTrack(t, {
+										uri: t.uri || "",
 										artist: tArtists.map((a) => a.name).join(", ") || albumArtists.map((a) => a.name).join(", "),
 										artists: tArtists.length ? tArtists : albumArtists,
 										image: payload.image || gqlCover || "",
 										durationMs: t.duration?.totalMilliseconds || t.duration_ms || 0,
-									};
-								}).filter(Boolean);
+										rawIndex: i,
+										discNumber: t.discNumber || t.disc_number || 0,
+										trackNumber: t.trackNumber || t.track_number || 0,
+									});
+								}
 							} catch {}
 						}
-						if (!tracks.length && Spicetify.CosmosAsync?.get) {
-							const res = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/albums/${encodeURIComponent(id)}`);
+						if (tracks.length === 0 && unavailableTracks.length === 0 && Spicetify.CosmosAsync?.get) {
+							restAlbumFetched = true;
+							const res = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/albums/${encodeURIComponent(entityId)}`);
 							if (res?.name && (!payload.name || payload.name === "Album")) title.textContent = res.name;
 							if (!albumArtists.length) albumArtists = extractTrackArtists(res);
 							const cover = pickBestImage(res?.images, 300);
 							if (cover && !art.src) art.src = cover;
-							tracks = (res?.tracks?.items || []).map((t) => {
+							const alItems = res?.tracks?.items || [];
+							for (let i = 0; i < alItems.length; i++) {
+								const t = alItems[i];
+								if (!t) continue;
 								const tArtists = extractTrackArtists(t);
-								return {
-									uri: t.uri,
-									title: t.name,
+								ingestRawTrack(t, {
+									uri: t.uri || "",
 									artist: tArtists.map((a) => a.name).join(", ") || albumArtists.map((a) => a.name).join(", "),
 									artists: tArtists.length ? tArtists : albumArtists,
 									image: payload.image || cover || "",
 									durationMs: t.duration_ms || 0,
-								};
-							}).filter((t) => t.uri);
+									rawIndex: i,
+									discNumber: t.disc_number || 0,
+									trackNumber: t.track_number || 0,
+								});
+							}
 						}
+					}
+					if (unavailableTracks.length) {
+						await resolveUnavailableTracks(uri, entityId);
 					}
 				} catch {}
 				if (lclState.detailPayload !== payload) return;
 				list.textContent = "";
-				const trackCountText = `${tracks.length} track${tracks.length === 1 ? "" : "s"}`;
+				const trackCountBase = tracks.length + " track" + (tracks.length === 1 ? "" : "s");
+				const trackCountText = unavailableTracks.length ? trackCountBase + " · " + unavailableTracks.length + " unavailable" : trackCountBase;
 				if (payload.type === "album" && albumArtists.length) {
 					renderArtistLinks(sub, albumArtists, { stopProp: true, suffixText: trackCountText });
 				} else {
 					sub.textContent = trackCountText;
 				}
-				if (!tracks.length) {
+				if (!tracks.length && !unavailableTracks.length) {
 					const em = document.createElement("div");
 					em.className = "lcl-empty-state";
 					em.textContent = "Couldn't load tracks here. Tap Open in Spotify above.";
 					list.appendChild(em);
 					return;
 				}
-				tracks.forEach((tr, i) => list.appendChild(makeTrackRow({
-					...tr,
-					idx: i + 1,
-					contextUri: payload.uri,
-					highlighted: Boolean(payload.highlightTrackUri && tr.uri === payload.highlightTrackUri),
-				})));
-				if (payload.highlightTrackUri) {
-					const hlRow = list.querySelector(".lcl-track-row.is-highlighted");
-					if (hlRow) requestAnimationFrame(() => safe(() => hlRow.scrollIntoView?.({ behavior: "smooth", block: "center" })));
+				if (tracks.length) {
+					list.hidden = false;
+					tracks.forEach((tr, i) => list.appendChild(makeTrackRow({
+						...tr,
+						idx: i + 1,
+						contextUri: payload.uri,
+						highlighted: Boolean(payload.highlightTrackUri && tr.uri === payload.highlightTrackUri),
+					})));
+					if (payload.highlightTrackUri) {
+						const hlRow = list.querySelector(".lcl-track-row.is-highlighted");
+						if (hlRow) requestAnimationFrame(() => safe(() => hlRow.scrollIntoView?.({ behavior: "smooth", block: "center" })));
+					}
+				} else {
+					list.hidden = true;
+				}
+				if (unavailableTracks.length) {
+					const unavailSec = document.createElement("section");
+					unavailSec.className = "lcl-unavailable-section";
+					const unavailHead = document.createElement("div");
+					unavailHead.className = "lcl-unavailable-head";
+					const unavailTitle = document.createElement("h3");
+					unavailTitle.className = "lcl-unavailable-title";
+					unavailTitle.textContent = "Unavailable Tracks";
+					const unavailCount = document.createElement("span");
+					unavailCount.className = "lcl-unavailable-count";
+					unavailCount.textContent = String(unavailableTracks.length);
+					unavailHead.append(unavailTitle, unavailCount);
+					const unavailList = document.createElement("div");
+					unavailList.className = "lcl-unavailable-list";
+					for (const ut of unavailableTracks) {
+						const uRow = document.createElement("div");
+						uRow.className = "lcl-unavailable-row";
+						if (ut.uri) uRow.dataset.trackUri = ut.uri;
+						const uInfo = document.createElement("div");
+						uInfo.className = "lcl-unavailable-info";
+						const uName = document.createElement("span");
+						uName.className = "lcl-unavailable-name";
+						uName.textContent = ut.title || (ut.trackNumber > 0 ? "Track " + ut.trackNumber + " (Unavailable)" : "Unavailable track");
+						uName.title = uName.textContent;
+						uInfo.appendChild(uName);
+						if (ut.artist) {
+							const uArt = document.createElement("span");
+							uArt.className = "lcl-unavailable-artist";
+							uArt.textContent = ut.artist;
+							uInfo.appendChild(uArt);
+						}
+						const uMeta = document.createElement("div");
+						uMeta.className = "lcl-unavailable-meta";
+						if (ut.durationMs > 0) {
+							const uDur = document.createElement("span");
+							uDur.className = "lcl-unavailable-dur";
+							uDur.textContent = formatMs(ut.durationMs);
+							uMeta.appendChild(uDur);
+						}
+						const uBadge = document.createElement("span");
+						uBadge.className = "lcl-unavailable-badge";
+						uBadge.textContent = "Unavailable";
+						uMeta.appendChild(uBadge);
+						uRow.append(uInfo, uMeta);
+						unavailList.appendChild(uRow);
+					}
+					unavailSec.append(unavailHead, unavailList);
+					detailView.appendChild(unavailSec);
 				}
 			}
 
@@ -15833,10 +16448,21 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			}
 
 			function setPortal(on) {
+				const wasPortal = lclState.portal;
 				lclState.portal = !!on;
 				setRootDataIfChanged("lclPortal", lclState.portal ? "1" : "0");
 				if (lclState.portal) releaseSpicyLyricsDom();
-				else syncActiveLyricsHost();
+				else {
+					syncActiveLyricsHost();
+					if (wasPortal) {
+						safe(() => {
+							loadLclPinned(true).then(() => {
+								safe(renderHomePinned);
+								safe(requestLibraryRender);
+							}).catch(() => {});
+						});
+					}
+				}
 				safe(syncActiveMotionCovers);
 				syncDockActive();
 				safe(() => windowControlsState.mount?.());
@@ -17142,7 +17768,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							label: nm || "Track",
 							hint: ar,
 							image: t.image || "",
-							run: () => Spicetify.Player?.playUri?.(t.uri),
+							run: () => playOrRestartTrack(t.uri),
 						});
 						if (out.length >= 4) break;
 					}
@@ -17290,7 +17916,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						label: t.name,
 						hint: t.artist,
 						image: t.image || "",
-						run: () => Spicetify.Player?.playUri?.(t.uri),
+						run: () => playOrRestartTrack(t.uri),
 					}));
 					renderSpotlightResults();
 					return;
@@ -17307,7 +17933,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						label: t.name,
 						hint: t.artist,
 						image: t.image || "",
-						run: () => Spicetify.Player?.playUri?.(t.uri),
+						run: () => playOrRestartTrack(t.uri),
 					}));
 					renderSpotlightResults();
 				}, 55);
@@ -17517,8 +18143,10 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			function resetStageIdle() {
 				if (!lclState.theaterOpen) return;
 				clearStageIdle();
+				if (typeof readLauncherPrefs === "function" && readLauncherPrefs().theaterAutoHide === false) return;
 				lclState.stageIdleTimer = setTimeout(() => {
 					if (!lclState.theaterOpen || lclState.scrubbingTheater || lclState.pickerOpen) return;
+					if (typeof readLauncherPrefs === "function" && readLauncherPrefs().theaterAutoHide === false) return;
 					lclState.stageIdle = true;
 					npSheet.dataset.idle = "1";
 					setRootDataIfChanged("lclTheaterIdle", "1");
@@ -17692,14 +18320,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				const targetTyping = Boolean(e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable));
 				const isBackKey = e.key === "BrowserBack" || e.code === "BrowserBack" || e.key === "GoBack" || e.keyCode === 166 || (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft" && !typing && !targetTyping);
 				const isFwdKey = e.key === "BrowserForward" || e.code === "BrowserForward" || e.key === "GoForward" || e.keyCode === 167 || (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight" && !typing && !targetTyping);
-				if (!lclState.portal && isBackKey) {
+				if (!lclState.portal && isBackKey && (typeof readLauncherPrefs !== "function" || readLauncherPrefs().mouseNavButtons !== false)) {
 					e.preventDefault();
 					e.stopPropagation();
 					e.stopImmediatePropagation?.();
 					safe(() => triggerNavDirection(-1, "keydown", false));
 					return;
 				}
-				if (!lclState.portal && isFwdKey) {
+				if (!lclState.portal && isFwdKey && (typeof readLauncherPrefs !== "function" || readLauncherPrefs().mouseNavButtons !== false)) {
 					e.preventDefault();
 					e.stopPropagation();
 					e.stopImmediatePropagation?.();
@@ -17730,6 +18358,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			};
 			const onMouseNavEvent = (e) => {
 				if (lclState.portal) return;
+				if (typeof readLauncherPrefs === "function" && readLauncherPrefs().mouseNavButtons === false) return;
 				const dir = detectMouseNavDir(e);
 				if (!dir) return;
 				e.preventDefault();
@@ -18000,7 +18629,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				toggleLyricsPanel: () => setSidePanel("lyrics"),
 				openView,
 				togglePortal: (f) => setPortal(typeof f === "boolean" ? f : !lclState.portal),
-				refresh: () => { syncAllPlayback(); syncTimers(); },
+				refresh: () => { syncAllPlayback(); syncTimers(); safe(syncActiveMotionCovers); },
 			};
 
 			syncAllPlayback();
@@ -18009,6 +18638,47 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			syncBottomBarVisibility();
 			safe(refreshLclQueue);
 			safe(keepCanvasAliveOverLauncher);
+			const bindNativePinEventsOnce = () => {
+				if (lclState.nativePinEventBound) return true;
+				const evApi = Spicetify.Platform?.LibraryAPI?.getEvents?.();
+				if (!evApi?.addListener) return false;
+				lclState.nativePinEventBound = true;
+				try {
+					evApi.addListener("update_pin", () => {
+						if (Date.now() < lclState.ignoreNativePinUntil) return;
+						if (lclState.nativePinSyncTimer) clearTimeout(lclState.nativePinSyncTimer);
+						lclState.nativePinSyncTimer = setTimeout(() => {
+							lclState.nativePinSyncTimer = 0;
+							safe(() => {
+								loadLclPinned(true).then(() => {
+									safe(renderHomePinned);
+									safe(requestLibraryRender);
+								}).catch(() => {});
+							});
+						}, 220);
+					});
+				} catch {}
+				return true;
+			};
+			safe(bindNativePinEventsOnce);
+			if (typeof onLauncherPrefsChanged !== "undefined") {
+				onLauncherPrefsChanged = (key, prefs) => {
+					if (key === "animatedCovers" || key === "*") safe(syncActiveMotionCovers);
+					if ((key === "theaterAutoHide" || key === "*") && prefs && !prefs.theaterAutoHide) safe(clearStageIdle);
+					if (key === "showHomePinned" || key === "*") safe(renderHomePinned);
+					if (key === "showHomeUpNext" || key === "*") safe(renderHomeUpNext);
+					if ((key === "osMode" || key === "*") && prefs && !prefs.osMode) {
+						if (lclState.spotlightOpen) safe(closeSpotlight);
+						if (lclState.pickerOpen) safe(closePlaylistPicker);
+						if (lclState.quickOpen) safe(() => setQuickOpen(false));
+						if (lclState.theaterOpen) safe(() => toggleTheater(false));
+						if (lclState.sideTab) safe(() => setSidePanel(null));
+					}
+					if ((key === "spotlightShortcut" || key === "*") && prefs && !prefs.spotlightShortcut && lclState.spotlightOpen) {
+						safe(closeSpotlight);
+					}
+				};
+			}
 			setTimeout(() => safe(prewarmSpicyLyrics), 80);
 			setTimeout(() => safe(prefetchCurrentArtists), 450);
 			renderNpLyricsLines();
