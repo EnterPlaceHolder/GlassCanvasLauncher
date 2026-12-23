@@ -10577,6 +10577,14 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		artistPayload: null,
 		artistCache: new Map(),
 		trackMetaCache: new Map(),
+		serverListenScores: { albums: new Map(), playlists: new Map() },
+		quickPlayDiagnostics: { refreshedAt: 0, sources: {}, topAlbums: [], topPlaylists: [] },
+		homeRefreshInFlight: false,
+		lastHomeAutoRefreshAt: 0,
+		libRefreshInFlight: false,
+		lastLibAutoRefreshAt: 0,
+		qpMetaCache: new Map(),
+		activeListenSession: null,
 		artistPendingMap: new Map(),
 		motionCoverPending: new Map(),
 		lastFetchedNativeSig: "",
@@ -11186,37 +11194,834 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		return lclState.pinned;
 	}
 
-	async function loadLclRecentAndTop() {
-		if (!Spicetify.CosmosAsync?.get) return;
+	async function fetchAllPlaylistItems(uri, opts = {}) {
+		const maxItems = Number(opts.maxItems) || 10000;
+		const preferRest = Boolean(opts.preferRest);
+		const items = [];
+		if (!preferRest && Spicetify.Platform?.PlaylistAPI?.getContents) {
+			const PAGE_SIZE = 500;
+			let offset = 0;
+			while (offset < maxItems) {
+				const page = await Spicetify.Platform.PlaylistAPI.getContents(uri, { offset, limit: PAGE_SIZE }).catch(() => null);
+				const batch = Array.isArray(page?.items) ? page.items : [];
+				if (!batch.length) break;
+				// Guard against stubs/mocks that ignore offset and return the same page repeatedly
+				if (
+					items.length > 0 &&
+					batch[0]?.uri &&
+					items[0]?.uri === batch[0].uri &&
+					(batch[0].uid || "") === (items[0].uid || "") &&
+					batch.length === items.length &&
+					!(Number(page?.totalLength || 0) > items.length)
+				) {
+					break;
+				}
+				const total = Number(page?.totalLength || page?.unfilteredTotalLength || 0);
+				for (let i = 0; i < batch.length; i++) items.push(batch[i]);
+				offset += batch.length;
+				if (total > 0 && offset >= total) break;
+				if (total === 0 && batch.length < PAGE_SIZE) break;
+			}
+			if (items.length) return { items, source: "platform" };
+		}
+		if (String(uri || "").startsWith("spotify:playlist:") && Spicetify.CosmosAsync?.get) {
+			const id = String(uri).split(":")[2];
+			let offset = 0;
+			let nextUrl = "https://api.spotify.com/v1/playlists/" + encodeURIComponent(id) + "/tracks?limit=100&offset=0";
+			while (nextUrl && offset < maxItems) {
+				const res = await Spicetify.CosmosAsync.get(nextUrl).catch(() => null);
+				const batch = Array.isArray(res?.items) ? res.items : [];
+				if (!batch.length) break;
+				for (let i = 0; i < batch.length; i++) {
+					const e = batch[i];
+					items.push(e?.track || e);
+				}
+				offset += batch.length;
+				const total = Number(res?.total || 0);
+				if (total > 0 && offset >= total) break;
+				if (typeof res?.next === "string" && res.next) {
+					nextUrl = res.next;
+				} else if ((total > 0 && offset < total) || (total === 0 && batch.length === 100)) {
+					nextUrl = "https://api.spotify.com/v1/playlists/" + encodeURIComponent(id) + "/tracks?limit=100&offset=" + offset;
+				} else {
+					break;
+				}
+			}
+			return { items, source: items.length ? "rest" : "none" };
+		}
+		return { items: [], source: "none" };
+	}
+
+	const LCL_LISTEN_STATS_KEY = "lcl-listen-stats-v4";
+	try { localStorage.removeItem("lcl-listen-stats-v1"); localStorage.removeItem("lcl-listen-stats-v2"); localStorage.removeItem("lcl-listen-stats-v3"); } catch {}
+	function localDayKey(ms = Date.now()) {
+		const d = new Date(Number(ms) || Date.now());
+		return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+	}
+	function dayDiffFromToday(dayKey, nowMs = Date.now()) {
+		const parts = String(dayKey || "").split("-").map(Number);
+		if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return 999;
+		const nowD = new Date(nowMs);
+		const todayUtc = Date.UTC(nowD.getFullYear(), nowD.getMonth(), nowD.getDate());
+		const keyUtc = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+		return Math.round((todayUtc - keyUtc) / 86400000);
+	}
+	function readListenStats() {
+		const out = { albums: {}, playlists: {} };
 		try {
-			const res = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/me/player/recently-played?limit=20");
+			const parsed = JSON.parse(localStorage.getItem(LCL_LISTEN_STATS_KEY) || "null");
+			if (parsed && typeof parsed === "object") {
+				if (parsed.albums && typeof parsed.albums === "object") out.albums = parsed.albums;
+				if (parsed.playlists && typeof parsed.playlists === "object") out.playlists = parsed.playlists;
+			}
+		} catch {}
+		return out;
+	}
+	function pruneListenBucket(bucket, max = 80, nowMs = Date.now()) {
+		const kept = [];
+		for (const [k, raw] of Object.entries(bucket || {})) {
+			if (!k || !raw || typeof raw !== "object") continue;
+			const rawDays = raw.days && typeof raw.days === "object" ? raw.days : {};
+			const days = {};
+			let totalMs = 0;
+			let dayCount = 0;
+			for (const [dk, dv] of Object.entries(rawDays)) {
+				const age = dayDiffFromToday(dk, nowMs);
+				if (age < 0 || age > 30 || !dv || typeof dv !== "object") continue;
+				const ms = Math.max(0, Number(dv.ms) || 0);
+				const plays = Math.max(0, Number(dv.plays) || 0);
+				const sessions = Math.max(0, Number(dv.sessions) || 0);
+				if (ms <= 0 && plays <= 0) continue;
+				days[dk] = { ms, plays, sessions };
+				totalMs += ms;
+				dayCount++;
+			}
+			if (!dayCount) continue;
+			const rawTracks = raw.tracks && typeof raw.tracks === "object" ? raw.tracks : {};
+			const keptTracks = [];
+			for (const [tu, ts] of Object.entries(rawTracks)) {
+				const tMs = Number(ts) || 0;
+				if (!tu || tMs <= 0 || (nowMs - tMs) > 31 * 86400000) continue;
+				keptTracks.push([tu, tMs]);
+			}
+			keptTracks.sort((a, b) => b[1] - a[1]);
+			const tracks = {};
+			for (let i = 0; i < Math.min(60, keptTracks.length); i++) tracks[keptTracks[i][0]] = keptTracks[i][1];
+			kept.push([k, {
+				days,
+				tracks,
+				lastPlayedAt: Number(raw.lastPlayedAt) || 0,
+				name: raw.name || "",
+				subtitle: raw.subtitle || "",
+				image: raw.image || "",
+				_totalMs: totalMs,
+			}]);
+		}
+		kept.sort((a, b) => {
+			const msDiff = b[1]._totalMs - a[1]._totalMs;
+			if (msDiff !== 0) return msDiff;
+			return b[1].lastPlayedAt - a[1].lastPlayedAt;
+		});
+		const trimmed = {};
+		for (let i = 0; i < Math.min(max, kept.length); i++) {
+			const rec = kept[i][1];
+			const outRec = {
+				days: rec.days,
+				lastPlayedAt: rec.lastPlayedAt,
+				name: rec.name,
+				subtitle: rec.subtitle,
+				image: rec.image,
+			};
+			if (rec.tracks && Object.keys(rec.tracks).length) outRec.tracks = rec.tracks;
+			trimmed[kept[i][0]] = outRec;
+		}
+		return trimmed;
+	}
+	function writeListenStats(stats) {
+		const now = Date.now();
+		try {
+			localStorage.setItem(LCL_LISTEN_STATS_KEY, JSON.stringify({
+				albums: pruneListenBucket(stats?.albums, 80, now),
+				playlists: pruneListenBucket(stats?.playlists, 80, now),
+			}));
+		} catch {}
+	}
+	function countLocalUniqueTracks(entry, nowMs = Date.now()) {
+		if (!entry || typeof entry !== "object") return 0;
+		if (entry.tracks && typeof entry.tracks === "object") {
+			let n = 0;
+			for (const [tu, ts] of Object.entries(entry.tracks)) {
+				const tMs = Number(ts) || 0;
+				if (!tu || tMs <= 0 || (nowMs - tMs) > 31 * 86400000) continue;
+				n++;
+			}
+			return n;
+		}
+		if (Array.isArray(entry.trackIds)) return new Set(entry.trackIds.filter(Boolean)).size;
+		return 0;
+	}
+	function scoreLocalHabitEntry(entry, nowMs = Date.now(), kind = "album") {
+		if (!entry || typeof entry !== "object" || !entry.days || typeof entry.days !== "object") {
+			return { qualified: false, score: 0, totalMs: 0, activeDays: 0, recentStreakDays: 0, uniqueTracks: 0, lastPlayedAt: 0 };
+		}
+		let totalMs = 0;
+		let totalPlays = 0;
+		let totalSessions = 0;
+		let activeDays = 0;
+		let hoursPts = 0;
+		let playsPts = 0;
+		const activeAgeSet = new Set();
+
+		for (const [dk, dv] of Object.entries(entry.days)) {
+			if (!dv || typeof dv !== "object") continue;
+			const age = dayDiffFromToday(dk, nowMs);
+			if (age < 0 || age > 30) continue;
+			const ms = Math.max(0, Number(dv.ms) || 0);
+			const plays = Math.max(0, Number(dv.plays) || 0);
+			const isActive = ms >= 60000 || plays >= 2;
+			const sessions = Math.max(isActive ? 1 : 0, Number(dv.sessions) || 0);
+			totalMs += ms;
+			totalPlays += plays;
+			totalSessions += sessions;
+			if (isActive) {
+				activeDays++;
+				activeAgeSet.add(age);
+			}
+			const w = Math.exp(-age / 14);
+			hoursPts += (ms / 3600000) * 18 * w;
+			playsPts += Math.min(plays, 25) * 0.6 * w;
+		}
+
+		// Consecutive-day streak ending today or yesterday, or max consecutive run inside last 7 days
+		let recentStreakDays = 0;
+		let cur = 0;
+		for (let age = 0; age <= 7; age++) {
+			if (activeAgeSet.has(age)) {
+				cur++;
+				if (cur > recentStreakDays) recentStreakDays = cur;
+			} else {
+				cur = 0;
+			}
+		}
+
+		const uniqueTracks = countLocalUniqueTracks(entry, nowMs);
+		const meetsHabit = (
+			totalMs >= 90 * 60 * 1000 ||
+			totalPlays >= 18 ||
+			(activeDays >= 2 && (totalMs >= 10 * 60 * 1000 || totalPlays >= 3)) ||
+			(totalSessions >= 3 && totalMs >= 30 * 60 * 1000)
+		);
+		const qualified = meetsHabit && (kind !== "album" || uniqueTracks >= 4);
+		if (!qualified) {
+			return { qualified: false, score: 0, totalMs, activeDays, recentStreakDays, uniqueTracks, lastPlayedAt: Number(entry.lastPlayedAt) || 0 };
+		}
+		const daysPts = activeDays * 6;
+		const streakPts = recentStreakDays >= 2 ? recentStreakDays * 10 : 0;
+		return {
+			qualified: true,
+			score: hoursPts + playsPts + daysPts + streakPts,
+			totalMs,
+			activeDays,
+			recentStreakDays,
+			uniqueTracks,
+			lastPlayedAt: Number(entry.lastPlayedAt) || 0,
+		};
+	}
+	async function hydrateQuickPlayPlaylistMeta(rawUri) {
+		const canon = normPinUri(rawUri);
+		if (!canon || !canon.startsWith("spotify:playlist:")) return null;
+		const existing = lclState.playlists.find((p) => normPinUri(p?.uri) === canon);
+		if (existing?.name) return { name: existing.name, image: existing.image || "" };
+		const cached = lclState.qpMetaCache.get(canon);
+		if (cached?.name) return cached;
+		let meta = null;
+		try {
+			if (typeof Spicetify.Platform?.PlaylistAPI?.getMetadata === "function") {
+				const pm = await Spicetify.Platform.PlaylistAPI.getMetadata(canon);
+				if (pm?.name) meta = { name: pm.name, image: pickBestImage(pm.images, 300) };
+			}
+		} catch {}
+		if (!meta && Spicetify.CosmosAsync?.get) {
+			try {
+				const id = canon.split(":")[2];
+				if (id) {
+					const rm = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/playlists/" + encodeURIComponent(id) + "?fields=name,images");
+					if (rm?.name) meta = { name: rm.name, image: pickBestImage(rm.images, 300) };
+				}
+			} catch {}
+		}
+		if (meta?.name) {
+			setCappedMap(lclState.qpMetaCache, canon, meta, 120);
+			const stats = readListenStats();
+			if (stats.playlists[canon]) {
+				stats.playlists[canon].name = stats.playlists[canon].name || meta.name;
+				if (!stats.playlists[canon].image && meta.image) stats.playlists[canon].image = meta.image;
+				writeListenStats(stats);
+			}
+		}
+		return meta;
+	}
+	function flushActiveListenSession(onUpdated) {
+		const active = lclState.activeListenSession;
+		if (!active || !active.startedAt) return false;
+		const now = Date.now();
+		const maxCap = Math.min(Number(active.durationMs) || 300000, 600000);
+		const elapsedMs = Math.min(Math.max(0, now - active.startedAt), maxCap);
+		active.startedAt = now;
+		// Skip filter: ignore tracks played for less than 20 seconds
+		if (elapsedMs < 20000) return false;
+
+		const stats = readListenStats();
+		const dk = localDayKey(now);
+		let changed = false;
+		const creditBucket = (bucket, uri, meta, isPlaylist) => {
+			if (!uri) return;
+			const prev = bucket[uri] && typeof bucket[uri] === "object"
+				? bucket[uri]
+				: { days: {}, lastPlayedAt: 0, name: "", subtitle: isPlaylist ? "Playlist" : "Album", image: "" };
+			if (!prev.days || typeof prev.days !== "object") prev.days = {};
+			const dayRec = prev.days[dk] && typeof prev.days[dk] === "object"
+				? prev.days[dk]
+				: { ms: 0, plays: 0, sessions: 0 };
+			dayRec.ms = (Number(dayRec.ms) || 0) + elapsedMs;
+			if (!active.creditedPlay) dayRec.plays = (Number(dayRec.plays) || 0) + 1;
+			if (!dayRec.sessions || (now - (Number(prev.lastPlayedAt) || 0)) >= 45 * 60 * 1000) {
+				dayRec.sessions = (Number(dayRec.sessions) || 0) + 1;
+			}
+			prev.days[dk] = dayRec;
+			if (!isPlaylist && active.uri) {
+				if (!prev.tracks || typeof prev.tracks !== "object") prev.tracks = {};
+				prev.tracks[active.uri] = now;
+			}
+			prev.lastPlayedAt = now;
+			if (meta?.name && !prev.name) prev.name = meta.name;
+			if (meta?.subtitle && (!prev.subtitle || prev.subtitle === "Album")) prev.subtitle = meta.subtitle;
+			if (meta?.image && !prev.image) prev.image = meta.image;
+			bucket[uri] = prev;
+			changed = true;
+			if (isPlaylist && !prev.name) {
+				hydrateQuickPlayPlaylistMeta(uri).then((m) => { if (m?.name && typeof onUpdated === "function") onUpdated(); }).catch(() => {});
+			}
+		};
+
+		if (active.albUri && active.albUri.startsWith("spotify:album:")) {
+			creditBucket(stats.albums, active.albUri, active.meta?.album, false);
+		}
+		if (active.ctxUri && active.ctxUri.startsWith("spotify:playlist:")) {
+			creditBucket(stats.playlists, active.ctxUri, active.meta?.playlist, true);
+		}
+		if (changed) {
+			active.creditedPlay = true;
+			writeListenStats(stats);
+		}
+		return changed;
+	}
+	function beginActiveListenSession(onUpdated) {
+		const flushed = flushActiveListenSession(onUpdated);
+		const item = Spicetify.Player?.data?.item;
+		const ctx = Spicetify.Player?.data?.context;
+		const itemUri = String(item?.uri || "");
+		if (!itemUri) {
+			lclState.activeListenSession = null;
+			return flushed;
+		}
+		const ctxUri = normPinUri(ctx?.uri || "");
+		// Strict context separation: ONLY credit an album when playing directly from that album context
+		const albUri = ctxUri.startsWith("spotify:album:") ? ctxUri : "";
+		const libAl = albUri ? lclState.albums.find((a) => normPinUri(a?.uri) === albUri) : null;
+		const libPl = ctxUri.startsWith("spotify:playlist:") ? lclState.playlists.find((p) => normPinUri(p?.uri) === ctxUri) : null;
+		const cachedPl = ctxUri.startsWith("spotify:playlist:") ? lclState.qpMetaCache.get(ctxUri) : null;
+		const artistSub = Array.isArray(item?.artists) ? item.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
+		const albImg = pickBestImage(item?.album?.images, 300) || artworkUrl(item?.metadata?.image_url) || "";
+		const durationMs = Number(item?.duration?.milliseconds || item?.duration_ms || safePlayer(() => Spicetify.Player?.getDuration?.(), 0)) || 210000;
+		const playingNow = safePlayer(() => Boolean(Spicetify.Player?.isPlaying?.()), true);
+		lclState.activeListenSession = {
+			uri: itemUri,
+			albUri: albUri.startsWith("spotify:album:") ? albUri : "",
+			ctxUri: ctxUri.startsWith("spotify:playlist:") ? ctxUri : "",
+			startedAt: playingNow ? Date.now() : 0,
+			durationMs,
+			creditedPlay: false,
+			meta: {
+				album: {
+					name: item?.album?.name || libAl?.name || "",
+					subtitle: artistSub || libAl?.subtitle || "Album",
+					image: albImg || libAl?.image || "",
+				},
+				playlist: {
+					name: libPl?.name || cachedPl?.name || ctx?.metadata?.context_description || "",
+					subtitle: "Playlist",
+					image: libPl?.image || cachedPl?.image || "",
+				},
+			},
+		};
+		return flushed;
+	}
+	function recordLivePlayForQuickPlay(onUpdated) {
+		return beginActiveListenSession(onUpdated);
+	}
+
+	async function loadLclRecentAndTop() {
+		const USER_TOP_CONTENT_DEF = {
+			name: "userTopContent",
+			operation: "query",
+			sha256Hash: "61b7353d3625780022dbc63d459eb64cd609e7e5e2a820f9160d65030efe2e15",
+			value: null,
+		};
+		const HOME_GRAPHQL_DEF = {
+			name: "home",
+			operation: "query",
+			sha256Hash: "b15801631eddd11480e2ffff75f2e7e68678c3f2fa4e9893829ee6b7dff1ff0b",
+			value: null,
+		};
+		const now = Date.now();
+		const curItem = safePlayer(() => Spicetify.Player?.data?.item, null);
+		const curCtx = safePlayer(() => Spicetify.Player?.data?.context, null);
+		const curCtxCanon = normPinUri(curCtx?.uri || "");
+		const curPlayAlbUri = normPinUri(curItem?.album?.uri || (curCtxCanon.startsWith("spotify:album:") ? curCtxCanon : ""));
+		const curPlayPlUri = curCtxCanon.startsWith("spotify:playlist:") ? curCtxCanon : "";
+		const localStats = readListenStats();
+		const isLocallyQualified = (type, canon) => {
+			const bucket = type === "album" ? localStats.albums : localStats.playlists;
+			return Boolean(bucket && bucket[canon] && scoreLocalHabitEntry(bucket[canon], now, type).qualified);
+		};
+		const localAlbumTrackCount = (canon) => countLocalUniqueTracks(localStats.albums?.[canon], now);
+
+		const sources = {
+			userTopShort: 0,
+			userTopMid: 0,
+			homeShorts: 0,
+			homeHabit: 0,
+			playHistory: 0,
+			webRecent: 0,
+			webTopShort: 0,
+			webTopMid: 0,
+		};
+
+		const gqlReq = Spicetify.GraphQL?.Request;
+		const cosmosGet = Spicetify.CosmosAsync?.get;
+		const playHistApi = Spicetify.Platform?.PlayHistoryAPI;
+
+		const fetchUserTopGql = (timeRange) => {
+			if (typeof gqlReq !== "function") return Promise.resolve(null);
+			const def = Spicetify.GraphQL?.Definitions?.userTopContent || USER_TOP_CONTENT_DEF;
+			return gqlReq(def, {
+				includeTopArtists: false,
+				topArtistsInput: { offset: 0, limit: 1, sortBy: "AFFINITY", timeRange: "SHORT_TERM" },
+				includeTopTracks: true,
+				topTracksInput: { offset: 0, limit: 50, sortBy: "AFFINITY", timeRange },
+			});
+		};
+		const fetchHomeGql = () => {
+			if (typeof gqlReq !== "function") return Promise.resolve(null);
+			const def = Spicetify.GraphQL?.Definitions?.home || HOME_GRAPHQL_DEF;
+			let tz = "";
+			try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+			return gqlReq(def, {
+				timeZone: tz,
+				sp_t: "",
+				facet: "",
+				sectionItemsLimit: 12,
+				homeEndUserIntegration: "INTEGRATION_DESKTOP",
+				includeHomeChapterVideoCards: false,
+				includeEpisodeContentRatingsV2: false,
+			});
+		};
+		const fetchPlayHistory = () => {
+			if (typeof playHistApi?.getContents !== "function") return Promise.resolve(null);
+			return playHistApi.getContents();
+		};
+		const fetchWeb = (url) => (typeof cosmosGet === "function" ? cosmosGet(url) : Promise.resolve(null));
+
+		const [
+			topShortGqlRes,
+			topMidGqlRes,
+			homeGqlRes,
+			playHistRes,
+			webRecentRes,
+			webTopShortRes,
+			webTopMidRes,
+		] = await Promise.allSettled([
+			fetchUserTopGql("SHORT_TERM"),
+			fetchUserTopGql("MID_TERM"),
+			fetchHomeGql(),
+			fetchPlayHistory(),
+			fetchWeb("https://api.spotify.com/v1/me/player/recently-played?limit=50"),
+			fetchWeb("https://api.spotify.com/v1/me/top/tracks?limit=50&time_range=short_term"),
+			fetchWeb("https://api.spotify.com/v1/me/top/tracks?limit=50&time_range=medium_term"),
+		]);
+
+		const valOf = (r) => (r && r.status === "fulfilled" ? r.value : null);
+		const rpAlbStats = new Map();
+		const rpPlStats = new Map();
+		const nativePlayHistAlbs = new Map();
+		const touchStat = (map, rawUri, durMs, playedMs, dayKey, meta = null, trackUri = "") => {
+			const canon = normPinUri(rawUri);
+			if (!canon) return;
+			const cur = map.get(canon) || { plays: 0, ms: 0, days: new Set(), tracks: new Set(), lastPlayedAt: 0, name: "", subtitle: "", image: "" };
+			cur.plays += 1;
+			cur.ms += Math.max(0, Number(durMs) || 180000);
+			if (dayKey) cur.days.add(dayKey);
+			if (trackUri) cur.tracks.add(trackUri);
+			if (playedMs > cur.lastPlayedAt) cur.lastPlayedAt = playedMs;
+			if (meta) {
+				if (!cur.name && meta.name) cur.name = meta.name;
+				if (!cur.subtitle && meta.subtitle) cur.subtitle = meta.subtitle;
+				if (!cur.image && meta.image) cur.image = meta.image;
+			}
+			map.set(canon, cur);
+		};
+
+		// Parse Web API recently-played
+		const webRecentData = valOf(webRecentRes);
+		const webRecentItems = Array.isArray(webRecentData?.items) ? webRecentData.items : [];
+		let webRecentTracks = [];
+		if (webRecentItems.length) {
+			sources.webRecent = webRecentItems.length;
 			const seen = new Set();
-			const out = [];
-			for (const e of res?.items || []) {
+			for (let i = 0; i < webRecentItems.length; i++) {
+				const e = webRecentItems[i];
 				const t = e?.track;
-				if (!t?.uri || seen.has(t.uri)) continue;
-				seen.add(t.uri);
+				if (!t?.uri) continue;
+				const parsedMs = Date.parse(e?.played_at || "");
+				const playedMs = Number.isFinite(parsedMs) ? parsedMs : (now - i * 180000);
+				const dk = localDayKey(playedMs);
+				const durMs = Number(t.duration_ms) || 180000;
+				const ctxUri = normPinUri(e?.context?.uri || "");
+				const albImg = pickBestImage(t.album?.images, 300);
+				const artistStr = t.artists?.map((a) => a.name).filter(Boolean).join(", ") || "";
+				// Strict context separation: ONLY credit an album when played directly from that album context
+				if (ctxUri.startsWith("spotify:album:")) {
+					touchStat(rpAlbStats, ctxUri, durMs, playedMs, dk, { name: t.album?.name || "", subtitle: artistStr || "Album", image: albImg }, t.uri);
+				} else if (ctxUri.startsWith("spotify:playlist:")) {
+					touchStat(rpPlStats, ctxUri, durMs, playedMs, dk, { subtitle: "Playlist" }, t.uri);
+				}
+				if (!seen.has(t.uri) && webRecentTracks.length < 12) {
+					seen.add(t.uri);
+					webRecentTracks.push({ uri: t.uri, name: t.name || "Track", artist: artistStr, image: albImg, durationMs: durMs });
+				}
+			}
+		}
+
+		// Parse native Platform.PlayHistoryAPI.getContents()
+		const playHistData = valOf(playHistRes);
+		const playHistItems = Array.isArray(playHistData?.items) ? playHistData.items : [];
+		let nativeRecentTracks = [];
+		if (playHistItems.length) {
+			sources.playHistory = playHistItems.length;
+			const seen = new Set();
+			for (let i = 0; i < playHistItems.length; i++) {
+				const it = playHistItems[i];
+				if (!it?.uri) continue;
+				const durMs = Number(it?.duration?.milliseconds || it?.duration_ms) || 180000;
+				const albUri = normPinUri(it?.album?.uri || "");
+				const albImg = pickBestImage(it?.album?.images || it?.images, 300);
+				const artistStr = Array.isArray(it?.artists) ? it.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
+				if (albUri.startsWith("spotify:album:")) {
+					touchStat(nativePlayHistAlbs, albUri, durMs, now - i * 180000, "", { name: it.album?.name || "", subtitle: artistStr || "Album", image: albImg }, it.uri);
+				}
+				if (!seen.has(it.uri) && nativeRecentTracks.length < 12) {
+					seen.add(it.uri);
+					nativeRecentTracks.push({ uri: it.uri, name: it.name || "Track", artist: artistStr, image: albImg, durationMs: durMs });
+				}
+			}
+		}
+		if (webRecentTracks.length) lclState.recentTracks = webRecentTracks;
+		else if (nativeRecentTracks.length) lclState.recentTracks = nativeRecentTracks;
+
+		// Parse native GraphQL home FIRST so directAlbumEvidence is known before track-only endpoints
+		const homeData = valOf(homeGqlRes);
+		const homeSections = homeData?.data?.home?.sectionContainer?.sections?.items || [];
+		const homeShorts = [];
+		const homeHabitShelves = [];
+		const homeRecentShelf = [];
+		const extractHomeEntity = (item) => {
+			const data = item?.content?.data;
+			if (!data) return null;
+			const canon = normPinUri(data.uri || item?.uri || "");
+			if (!canon || canon === "spotify:collection:tracks") return null;
+			if (data.__typename === "Album" || canon.startsWith("spotify:album:")) {
+				const artistStr = Array.isArray(data.artists?.items) ? data.artists.items.map((a) => a?.profile?.name).filter(Boolean).join(", ") : "";
+				return {
+					type: "album",
+					uri: canon,
+					name: data.name || "",
+					subtitle: artistStr || "Album",
+					image: pickBestImage(data.coverArt?.sources, 300),
+				};
+			}
+			if (data.__typename === "Playlist" || canon.startsWith("spotify:playlist:")) {
+				const imgSources = data.images?.items?.[0]?.sources || data.images?.sources || [];
+				return {
+					type: "playlist",
+					uri: canon,
+					name: data.name || "",
+					subtitle: "Playlist",
+					image: pickBestImage(imgSources, 300),
+				};
+			}
+			return null;
+		};
+		const habitTitleRe = /jump\s*back\s*in|heavy\s*rotation|on\s*repeat|your\s*top|most\s*played|replay|favorites?/i;
+		for (const sec of homeSections) {
+			const tname = sec?.data?.__typename || "";
+			const title = String(sec?.data?.title?.transformedLabel || "");
+			const sItems = sec?.sectionItems?.items || [];
+			if (!Array.isArray(sItems) || !sItems.length) continue;
+			if (tname === "HomeShortsSectionData") {
+				for (const it of sItems) {
+					const ent = extractHomeEntity(it);
+					if (ent) homeShorts.push(ent);
+				}
+			} else if (tname === "HomeRecentlyPlayedSectionData") {
+				for (const it of sItems) {
+					const ent = extractHomeEntity(it);
+					if (ent) homeRecentShelf.push(ent);
+				}
+			} else if ((tname === "HomeGenericSectionData" || tname === "HomeGridSectionData") && habitTitleRe.test(title)) {
+				for (const it of sItems) {
+					const ent = extractHomeEntity(it);
+					if (ent) homeHabitShelves.push(ent);
+				}
+			}
+		}
+		sources.homeShorts = homeShorts.length;
+		sources.homeHabit = homeHabitShelves.length;
+
+		const albScores = new Map();
+		const plScores = new Map();
+		const topConfirmedAlbums = new Set();
+		const directAlbumEvidence = new Set();
+		for (const ent of homeShorts) {
+			if (ent.type === "album") directAlbumEvidence.add(ent.uri);
+		}
+		for (const ent of homeHabitShelves) {
+			if (ent.type === "album") directAlbumEvidence.add(ent.uri);
+		}
+		for (const [rawUri, loc] of Object.entries(localStats.albums || {})) {
+			const canon = normPinUri(rawUri);
+			if (canon && scoreLocalHabitEntry(loc, now, "album").qualified) directAlbumEvidence.add(canon);
+		}
+
+		const addServerScore = (map, canon, score, meta = null) => {
+			if (!canon || !(score > 0)) return;
+			const cur = map.get(canon) || { score: 0, activeDays: 0, totalMs: 0, lastPlayedAt: 0, name: "", subtitle: "", image: "" };
+			cur.score += score;
+			if (meta) {
+				if ((Number(meta.activeDays) || 0) > cur.activeDays) cur.activeDays = Number(meta.activeDays) || 0;
+				cur.totalMs += Number(meta.totalMs) || 0;
+				if ((Number(meta.lastPlayedAt) || 0) > cur.lastPlayedAt) cur.lastPlayedAt = Number(meta.lastPlayedAt) || 0;
+				if (!cur.name && meta.name) cur.name = meta.name;
+				if (!cur.subtitle && meta.subtitle) cur.subtitle = meta.subtitle;
+				if (!cur.image && meta.image) cur.image = meta.image;
+			}
+			map.set(canon, cur);
+		};
+
+		// Qualification gate on Web recently-played (albums REQUIRE direct album context AND 4+ unique tracks)
+		for (const [canon, st] of rpAlbStats.entries()) {
+			const dayCount = st.days.size;
+			if (st.tracks.size >= 4 && (dayCount >= 2 || st.plays >= 5 || st.ms >= 20 * 60 * 1000)) {
+				directAlbumEvidence.add(canon);
+				const sc = (st.ms / 3600000) * 18 + st.plays * 1.4 + (dayCount >= 2 ? dayCount * 10 : 0);
+				addServerScore(albScores, canon, sc, { activeDays: dayCount, totalMs: st.ms, lastPlayedAt: st.lastPlayedAt, name: st.name, subtitle: st.subtitle, image: st.image });
+			}
+		}
+		for (const [canon, st] of rpPlStats.entries()) {
+			const dayCount = st.days.size;
+			if (dayCount >= 2 || st.plays >= 5 || st.ms >= 20 * 60 * 1000) {
+				const sc = (st.ms / 3600000) * 18 + st.plays * 1.4 + (dayCount >= 2 ? dayCount * 10 : 0);
+				addServerScore(plScores, canon, sc, { activeDays: dayCount, totalMs: st.ms, lastPlayedAt: st.lastPlayedAt, subtitle: "Playlist" });
+			}
+		}
+
+		// Fold PlayHistoryAPI album stats ONLY with 4+ unique tracks, directAlbumEvidence, and when Web recently-played returned 0 items
+		const qualifiedPlayHistAlbs = new Set();
+		for (const [canon, st] of nativePlayHistAlbs.entries()) {
+			if (st.tracks.size >= 4 && (st.plays >= 5 || st.ms >= 20 * 60 * 1000) && directAlbumEvidence.has(canon)) {
+				qualifiedPlayHistAlbs.add(canon);
+				if (sources.webRecent === 0) {
+					const sc = (st.ms / 3600000) * 18 + st.plays * 1.4;
+					addServerScore(albScores, canon, sc, { totalMs: st.ms, lastPlayedAt: st.lastPlayedAt, name: st.name, subtitle: st.subtitle, image: st.image });
+				}
+			}
+		}
+
+		// Helper to tally top track items (track-only endpoints require 4+ unique tracks AND directAlbumEvidence)
+		const tallyTopTrackItems = (items, isShortTerm, rankMult, countMult) => {
+			const grp = new Map();
+			for (let i = 0; i < items.length; i++) {
+				const t = items[i];
+				if (!t?.albUri || !t.albUri.startsWith("spotify:album:")) continue;
+				const rankW = 0.5 + 1.5 * ((items.length - i) / Math.max(1, items.length));
+				const g = grp.get(t.albUri) || { count: 0, tracks: new Set(), rankSum: 0, bestRank: 999, name: "", subtitle: "", image: "" };
+				g.count++;
+				if (t.uri) g.tracks.add(t.uri);
+				g.rankSum += rankW;
+				if (i + 1 < g.bestRank) g.bestRank = i + 1;
+				if (!g.name && t.albName) g.name = t.albName;
+				if (!g.subtitle && t.artist) g.subtitle = t.artist;
+				if (!g.image && t.image) g.image = t.image;
+				grp.set(t.albUri, g);
+			}
+			for (const [canon, g] of grp.entries()) {
+				if (g.tracks.size >= 4 && directAlbumEvidence.has(canon)) {
+					topConfirmedAlbums.add(canon);
+					addServerScore(albScores, canon, g.rankSum * rankMult + g.count * countMult, { name: g.name, subtitle: g.subtitle || "Album", image: g.image });
+				}
+			}
+		};
+
+		// Parse native GraphQL userTopContent (SHORT_TERM & MID_TERM)
+		const parseGqlTopTracks = (raw) => {
+			const list = raw?.data?.me?.profile?.topTracks?.items;
+			if (!Array.isArray(list)) return [];
+			const out = [];
+			for (const it of list) {
+				const d = it?.data;
+				if (!d || d.__typename !== "Track" || !d.albumOfTrack?.uri) continue;
+				const artist = Array.isArray(d.artists?.items) ? d.artists.items.map((a) => a?.profile?.name).filter(Boolean).join(", ") : "";
+				const image = pickBestImage(d.albumOfTrack?.coverArt?.sources, 300);
+				out.push({
+					uri: d.uri || "",
+					name: d.name || "Track",
+					artist,
+					image,
+					durationMs: Number(d.duration?.totalMilliseconds) || 0,
+					albUri: normPinUri(d.albumOfTrack?.uri || ""),
+					albName: d.albumOfTrack?.name || "",
+				});
+			}
+			return out;
+		};
+		const parseWebTopTracks = (raw) => {
+			const list = raw?.items;
+			if (!Array.isArray(list)) return [];
+			const out = [];
+			for (const t of list) {
+				if (!t?.uri) continue;
+				const artist = Array.isArray(t.artists) ? t.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
+				const image = pickBestImage(t.album?.images, 300);
 				out.push({
 					uri: t.uri,
 					name: t.name || "Track",
-					artist: t.artists?.map((a) => a.name).join(", ") || "",
-					image: pickBestImage(t.album?.images, 300),
-					durationMs: t.duration_ms || 0,
+					artist,
+					image,
+					durationMs: Number(t.duration_ms) || 0,
+					albUri: normPinUri(t.album?.uri || ""),
+					albName: t.album?.name || "",
 				});
-				if (out.length >= 12) break;
 			}
-			lclState.recentTracks = out;
-		} catch {}
-		try {
-			const top = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/me/top/tracks?limit=12&time_range=short_term");
-			lclState.topTracks = (top?.items || []).map((t) => ({
+			return out;
+		};
+
+		const gqlShortItems = parseGqlTopTracks(valOf(topShortGqlRes));
+		const gqlMidItems = parseGqlTopTracks(valOf(topMidGqlRes));
+		const webShortItems = parseWebTopTracks(valOf(webTopShortRes));
+		const webMidItems = parseWebTopTracks(valOf(webTopMidRes));
+
+		if (gqlShortItems.length) {
+			sources.userTopShort = gqlShortItems.length;
+			tallyTopTrackItems(gqlShortItems, true, 3.4, 2.6);
+		} else if (webShortItems.length) {
+			sources.webTopShort = webShortItems.length;
+			tallyTopTrackItems(webShortItems, true, 3.2, 2.5);
+		}
+		if (gqlMidItems.length) {
+			sources.userTopMid = gqlMidItems.length;
+			tallyTopTrackItems(gqlMidItems, false, 1.6, 1.3);
+		} else if (webMidItems.length) {
+			sources.webTopMid = webMidItems.length;
+			tallyTopTrackItems(webMidItems, false, 1.5, 1.2);
+		}
+
+		const topTrackSource = webShortItems.length ? webShortItems : gqlShortItems;
+		if (topTrackSource.length) {
+			lclState.topTracks = topTrackSource.slice(0, 12).map((t) => ({
 				uri: t.uri,
-				name: t.name || "Track",
-				artist: t.artists?.map((a) => a.name).join(", ") || "",
-				image: pickBestImage(t.album?.images, 300),
-				durationMs: t.duration_ms || 0,
+				name: t.name,
+				artist: t.artist,
+				image: t.image,
+				durationMs: t.durationMs,
 			})).filter((t) => t.uri);
-		} catch {}
+		}
+
+		// Build confirmed sets for anti-current-play & known-under-4-tracks guards
+		const confirmedAlbums = new Set(topConfirmedAlbums);
+		for (const [canon, st] of rpAlbStats.entries()) {
+			if (st.tracks.size >= 4 && (st.days.size >= 2 || st.plays >= 5 || st.ms >= 20 * 60 * 1000)) confirmedAlbums.add(canon);
+		}
+		for (const canon of qualifiedPlayHistAlbs) confirmedAlbums.add(canon);
+		for (const [rawUri, loc] of Object.entries(localStats.albums || {})) {
+			const canon = normPinUri(rawUri);
+			if (canon && scoreLocalHabitEntry(loc, now, "album").qualified) confirmedAlbums.add(canon);
+		}
+		const confirmedPlaylists = new Set();
+		for (const [canon, st] of rpPlStats.entries()) {
+			if (st.days.size >= 2 || st.plays >= 5 || st.ms >= 20 * 60 * 1000) confirmedPlaylists.add(canon);
+		}
+		for (const [rawUri, loc] of Object.entries(localStats.playlists || {})) {
+			const canon = normPinUri(rawUri);
+			if (canon && scoreLocalHabitEntry(loc, now, "playlist").qualified) confirmedPlaylists.add(canon);
+		}
+
+		// Score Home Shorts (Spotify ML active rotation of both albums & playlists)
+		for (let i = 0; i < homeShorts.length; i++) {
+			const ent = homeShorts[i];
+			if (ent.type === "album") {
+				if (curPlayAlbUri && ent.uri === curPlayAlbUri && !confirmedAlbums.has(ent.uri)) continue;
+				const localTrackCnt = localAlbumTrackCount(ent.uri);
+				if (localTrackCnt > 0 && localTrackCnt < 4 && !confirmedAlbums.has(ent.uri)) continue;
+				addServerScore(albScores, ent.uri, Math.max(3, 14 - i * 1.6), { name: ent.name, subtitle: ent.subtitle, image: ent.image });
+			} else if (ent.type === "playlist") {
+				if (curPlayPlUri && ent.uri === curPlayPlUri && !confirmedPlaylists.has(ent.uri)) continue;
+				addServerScore(plScores, ent.uri, Math.max(4, 18 - i * 2.0), { name: ent.name, subtitle: ent.subtitle, image: ent.image });
+			}
+		}
+		// Score Home Habit Shelves (Jump back in / Heavy rotation / On repeat)
+		for (let i = 0; i < homeHabitShelves.length; i++) {
+			const ent = homeHabitShelves[i];
+			if (ent.type === "album") {
+				if (curPlayAlbUri && ent.uri === curPlayAlbUri && !confirmedAlbums.has(ent.uri)) continue;
+				const localTrackCnt = localAlbumTrackCount(ent.uri);
+				if (localTrackCnt > 0 && localTrackCnt < 4 && !confirmedAlbums.has(ent.uri)) continue;
+				addServerScore(albScores, ent.uri, Math.max(2, 10 - i * 1.0), { name: ent.name, subtitle: ent.subtitle, image: ent.image });
+			} else if (ent.type === "playlist") {
+				if (curPlayPlUri && ent.uri === curPlayPlUri && !confirmedPlaylists.has(ent.uri)) continue;
+				addServerScore(plScores, ent.uri, Math.max(2.5, 13 - i * 1.3), { name: ent.name, subtitle: ent.subtitle, image: ent.image });
+			}
+		}
+		// HomeRecentlyPlayedSectionData: tie-breaker boost (+2.0) ONLY for already-scored or locally-qualified items
+		for (const ent of homeRecentShelf) {
+			if (ent.type === "album") {
+				const existing = albScores.get(ent.uri);
+				if ((existing && existing.score > 0) || isLocallyQualified("album", ent.uri)) {
+					addServerScore(albScores, ent.uri, 2.0, { name: ent.name, subtitle: ent.subtitle, image: ent.image });
+				}
+			} else if (ent.type === "playlist") {
+				const existing = plScores.get(ent.uri);
+				if ((existing && existing.score > 0) || isLocallyQualified("playlist", ent.uri)) {
+					addServerScore(plScores, ent.uri, 2.0, { name: ent.name, subtitle: ent.subtitle, image: ent.image });
+				}
+			}
+		}
+
+		const missingPls = [];
+		for (const [plUri, entry] of plScores.entries()) {
+			if (!entry.name && !lclState.playlists.some((p) => normPinUri(p?.uri) === plUri) && !lclState.qpMetaCache.has(plUri)) {
+				missingPls.push(plUri);
+				if (missingPls.length >= 6) break;
+			}
+		}
+		if (missingPls.length) {
+			await Promise.all(missingPls.map((u) => hydrateQuickPlayPlaylistMeta(u).catch(() => null)));
+		}
+		lclState.serverListenScores = { albums: albScores, playlists: plScores };
+		lclState.quickPlayDiagnostics = {
+			...(lclState.quickPlayDiagnostics || { topAlbums: [], topPlaylists: [] }),
+			refreshedAt: Date.now(),
+			sources,
+		};
 	}
 
 	async function loadLclUser() {
@@ -11445,6 +12250,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				stageIdle: lclState.stageIdle,
 				spicyLyrics: { ...lclState.activeLyricsMeta, installed: isSpicyLyricsInstalled() },
 				nav: { history: lclState.viewHistory.length, forward: lclState.viewForward.length, lastSource: lclState.lastNavSource, browserHistoryId: lclState.browserHistoryId },
+				quickPlay: lclState.quickPlayDiagnostics,
 				spotlightOpen: lclState.spotlightOpen,
 				quickOpen: lclState.quickOpen,
 			},
@@ -11622,7 +12428,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				addGroup("Performance", PERF_MODES, () => perfProfile(), (id) => setPerfProfile(id));
 				addGroup("Backdrop", BG_MODES, () => backgroundMode(), (id) => setBackgroundMode(id));
 				addGroup("Glass", PANEL_MODES, () => panelsMode(), (id) => setPanelsMode(id));
-				addGroup("Appearance", APPEARANCE_MODES, () => appearanceMode(), (id) => { store(APPEARANCE_KEY, id); applyMode(); });
+				addGroup("Appearance", APPEARANCE_MODES, () => appearanceMode(), (id) => setAppearanceMode(id));
 
 				const navGroup = document.createElement("div");
 				navGroup.className = "lcl-qp-group";
@@ -11998,9 +12804,15 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						lclState.genreCache.clear();
 						lclState.spotlightCache.clear();
 					}, 60000);
-				} else if (idleCacheTrimTimer) {
-					clearTimeout(idleCacheTrimTimer);
-					idleCacheTrimTimer = 0;
+				} else {
+					if (idleCacheTrimTimer) {
+						clearTimeout(idleCacheTrimTimer);
+						idleCacheTrimTimer = 0;
+					}
+					if (Date.now() - (lclState.lastRecentFetchAt || 0) > 10 * 60 * 1000) {
+						lclState.lastRecentFetchAt = Date.now();
+						safe(() => loadLclRecentAndTop().then(() => { safe(renderHomeRecentlyPlayed); safe(requestHomeShelvesRender); }));
+					}
 				}
 			});
 			window.addEventListener?.("beforeunload", () => safe(() => recordCurrentCollectionProgress(true)));
@@ -12696,6 +13508,49 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 			}
 
+			async function refreshHomeAuto(force = false) {
+				if (lclState.homeRefreshInFlight) return;
+				const now = Date.now();
+				if (!force && now - (lclState.lastHomeAutoRefreshAt || 0) < 3000) return;
+				lclState.homeRefreshInFlight = true;
+				lclState.lastHomeAutoRefreshAt = now;
+				lclState.lastRecentFetchAt = now;
+				safe(() => flushActiveListenSession(() => safe(requestHomeShelvesRender)));
+				try {
+					await loadLclRecentAndTop();
+					safe(renderHomeRecentlyPlayed);
+					if (lclState.view === "home") {
+						lclState.homeDirty = false;
+						safe(renderHomeShelves);
+					} else {
+						lclState.homeDirty = true;
+					}
+				} finally {
+					lclState.homeRefreshInFlight = false;
+				}
+			}
+
+			async function refreshLibraryAuto(force = false) {
+				if (lclState.libRefreshInFlight) return;
+				const now = Date.now();
+				if (!force && now - (lclState.lastLibAutoRefreshAt || 0) < 3000) return;
+				lclState.libRefreshInFlight = true;
+				lclState.lastLibAutoRefreshAt = now;
+				try {
+					const skipPinRefresh = Date.now() < (lclState.ignoreNativePinUntil || 0);
+					await Promise.all([
+						loadLclPlaylists(true),
+						loadLclAlbums(true),
+					]);
+					if (!skipPinRefresh) await loadLclPinned(true);
+					lclState.homeDirty = true;
+					safe(requestLibraryRender);
+					if (!lclState.libIndex || lclState.libIndexDirty) scheduleAutoReindex(Boolean(lclState.libIndex));
+				} finally {
+					lclState.libRefreshInFlight = false;
+				}
+			}
+
 			function requestLibraryRender() {
 				if (lclState.view === "library") {
 					lclState.libraryDirty = false;
@@ -12787,63 +13642,165 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				renderHomeUpNext();
 				renderHomePinned();
 
-				// Quick Play: 3x2 true 1:1 square cover tiles (zero cropping, zero Liked Songs)
-				jumpGrid.textContent = "";
-				const qpCandidates = [
-					...lclState.albums.slice(0, 3),
-					...lclState.playlists.slice(0, 3).map((p) => ({ ...p, subtitle: "Playlist" })),
-					...lclState.playlists.slice(3, 6).map((p) => ({ ...p, subtitle: "Playlist" })),
-					...lclState.albums.slice(3, 6),
-				];
-				const qpSeen = new Set();
-				const qpItems = [];
-				for (const cand of qpCandidates) {
-					if (!cand?.uri || qpSeen.has(cand.uri)) continue;
-					qpSeen.add(cand.uri);
-					qpItems.push(cand);
-					if (qpItems.length >= 6) break;
-				}
-				for (const it of qpItems) {
-					const tile = document.createElement("div");
-					tile.className = "lcl-qp-tile";
-					tile.setAttribute("role", "button");
-					tile.tabIndex = 0;
-					const box = document.createElement("div");
-					box.className = "lcl-qp-tile-box";
-					const img = document.createElement("img");
-					img.className = "lcl-qp-tile-img";
-					img.alt = "";
-					img.loading = "lazy";
-					img.decoding = "async";
-					if (it.image) img.src = it.image;
-					const pb = document.createElement("button");
-					pb.type = "button";
-					pb.className = "lcl-qp-tile-play";
-					pb.dataset.playContextUri = it.uri || "";
-					pb.dataset.playContextName = it.name || "";
-					pb.setAttribute("aria-label", `Play ${it.name}`);
-					pb.innerHTML = LCL_ICONS.play;
-					pb.addEventListener("click", (e) => { e.stopPropagation(); toggleOrPlayCollection(it.uri); });
-					box.append(img, pb);
-					const t = document.createElement("div");
-					t.className = "lcl-qp-tile-title";
-					t.textContent = it.name;
-					const sub = document.createElement("div");
-					sub.className = "lcl-qp-tile-sub";
-					sub.textContent = it.subtitle || (it.type === "album" ? "Album" : "Playlist");
-					tile.append(box, t, sub);
-					tile.addEventListener("click", () => openView("detail", { type: it.type, uri: it.uri, name: it.name, image: it.image, subtitle: it.subtitle || (it.type === "album" ? "Album" : "Playlist") }));
-					tile.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openView("detail", { type: it.type, uri: it.uri, name: it.name, image: it.image, subtitle: it.subtitle || (it.type === "album" ? "Album" : "Playlist") }); } });
-					jumpGrid.appendChild(tile);
-				}
-				qpCard.hidden = qpItems.length === 0;
+				// Quick Play: Habit-based Top 3 Albums (row 1) + Top 3 Playlists (row 2)
+				// Excludes one-off / currently-playing noise; rewards sustained hours & multi-day streaks
+				function computeQuickPlayItems() {
+					const localStats = readListenStats();
+					const srvAlbs = lclState.serverListenScores?.albums || new Map();
+					const srvPls = lclState.serverListenScores?.playlists || new Map();
+					const now = Date.now();
+					const curItem = safePlayer(() => Spicetify.Player?.data?.item, null);
+					const curCtx = safePlayer(() => Spicetify.Player?.data?.context, null);
+					const curCtxCanon = normPinUri(curCtx?.uri || "");
+					const curPlayAlbUri = normPinUri(curItem?.album?.uri || (curCtxCanon.startsWith("spotify:album:") ? curCtxCanon : ""));
+					const curPlayPlUri = curCtxCanon.startsWith("spotify:playlist:") ? curCtxCanon : "";
 
-				// Playlists: Clean stacked list rows balanced against Quick Play (zero Liked Songs)
+					const buildRanked = (type, libList, localBucket, serverMap) => {
+						const prefix = type === "album" ? "spotify:album:" : "spotify:playlist:";
+						const curPlayUri = type === "album" ? curPlayAlbUri : curPlayPlUri;
+						const merged = new Map();
+						const ensure = (canon, libIdx) => {
+							if (!merged.has(canon)) {
+								merged.set(canon, { uri: canon, type, name: "", subtitle: type === "album" ? "Album" : "Playlist", image: "", totalScore: 0, activeDays: 0, totalMs: 0, lastPlayedAt: 0, libIdx: 1e9, isUnbackedCurrent: false });
+							}
+							const rec = merged.get(canon);
+							if (typeof libIdx === "number" && libIdx < rec.libIdx) rec.libIdx = libIdx;
+							return rec;
+						};
+						for (let i = 0; i < libList.length; i++) {
+							const it = libList[i];
+							const canon = normPinUri(it?.uri || "");
+							if (!canon || canon === "spotify:collection:tracks" || !canon.startsWith(prefix)) continue;
+							const rec = ensure(canon, i);
+							if (it.name) rec.name = it.name;
+							if (it.subtitle) rec.subtitle = it.subtitle;
+							if (it.image) rec.image = it.image;
+						}
+						for (const [rawUri, loc] of Object.entries(localBucket || {})) {
+							const canon = normPinUri(rawUri);
+							if (!canon || canon === "spotify:collection:tracks" || !canon.startsWith(prefix) || !loc) continue;
+							const ev = scoreLocalHabitEntry(loc, now, type);
+							if (!ev.qualified) continue;
+							const rec = ensure(canon);
+							rec.totalScore += ev.score;
+							rec.activeDays = Math.max(rec.activeDays, ev.activeDays);
+							rec.totalMs += ev.totalMs;
+							if (ev.lastPlayedAt > rec.lastPlayedAt) rec.lastPlayedAt = ev.lastPlayedAt;
+							if (!rec.name && loc.name) rec.name = loc.name;
+							if ((!rec.subtitle || rec.subtitle === "Album") && loc.subtitle) rec.subtitle = loc.subtitle;
+							if (!rec.image && loc.image) rec.image = loc.image;
+						}
+						if (serverMap && typeof serverMap.entries === "function") {
+							for (const [rawUri, srv] of serverMap.entries()) {
+								const canon = normPinUri(rawUri);
+								if (!canon || canon === "spotify:collection:tracks" || !canon.startsWith(prefix) || !srv) continue;
+								if (!((Number(srv.score) || 0) > 0)) continue;
+								const rec = ensure(canon);
+								rec.totalScore += Number(srv.score) || 0;
+								rec.activeDays = Math.max(rec.activeDays, Number(srv.activeDays) || 0);
+								rec.totalMs += Number(srv.totalMs) || 0;
+								const ts = Number(srv.lastPlayedAt) || 0;
+								if (ts > rec.lastPlayedAt) rec.lastPlayedAt = ts;
+								if (!rec.name && srv.name) rec.name = srv.name;
+								if ((!rec.subtitle || rec.subtitle === "Album") && srv.subtitle) rec.subtitle = srv.subtitle;
+								if (!rec.image && srv.image) rec.image = srv.image;
+							}
+						}
+						if (type === "playlist") {
+							for (const rec of merged.values()) {
+								if (!rec.name) {
+									const cm = lclState.qpMetaCache.get(rec.uri);
+									if (cm?.name) rec.name = cm.name;
+									if (!rec.image && cm?.image) rec.image = cm.image;
+								}
+							}
+						}
+						for (const rec of merged.values()) {
+							rec.isUnbackedCurrent = Boolean(curPlayUri && rec.totalScore <= 0 && rec.uri === curPlayUri);
+						}
+						return Array.from(merged.values())
+							.filter((r) => Boolean(r.uri && r.name && (r.totalScore > 0 || r.libIdx < 1e9)))
+							.sort((a, b) => {
+								if (Math.abs(b.totalScore - a.totalScore) > 0.001) return b.totalScore - a.totalScore;
+								if (b.activeDays !== a.activeDays) return b.activeDays - a.activeDays;
+								if (b.totalMs !== a.totalMs) return b.totalMs - a.totalMs;
+								if (a.isUnbackedCurrent !== b.isUnbackedCurrent) return a.isUnbackedCurrent ? 1 : -1;
+								return a.libIdx - b.libIdx;
+							});
+					};
+
+					const rankedAlbums = buildRanked("album", lclState.albums, localStats.albums, srvAlbs);
+					const rankedPlaylists = buildRanked("playlist", lclState.playlists, localStats.playlists, srvPls);
+					const topAlbs = rankedAlbums.slice(0, 3);
+					const topPls = rankedPlaylists.slice(0, 3);
+					lclState.quickPlayDiagnostics = {
+						...(lclState.quickPlayDiagnostics || { refreshedAt: 0, sources: {} }),
+						topAlbums: topAlbs.map((r) => ({ uri: r.uri, name: r.name, score: Math.round(r.totalScore * 10) / 10, activeDays: r.activeDays })),
+						topPlaylists: topPls.map((r) => ({ uri: r.uri, name: r.name, score: Math.round(r.totalScore * 10) / 10, activeDays: r.activeDays })),
+					};
+					const out = [...topAlbs, ...topPls];
+					if (out.length < 6) {
+						const used = new Set(out.map((x) => x.uri));
+						for (const extra of [...rankedAlbums.slice(3), ...rankedPlaylists.slice(3)]) {
+							if (used.has(extra.uri)) continue;
+							used.add(extra.uri);
+							out.push(extra);
+							if (out.length >= 6) break;
+						}
+					}
+					return out;
+				}
+				const renderHomeQuickPlay = () => {
+					jumpGrid.textContent = "";
+					const qpItems = computeQuickPlayItems();
+					for (const it of qpItems) {
+						const tile = document.createElement("div");
+						tile.className = "lcl-qp-tile";
+						tile.dataset.qpUri = canonicalCollectionUri(it.uri || "");
+						tile.dataset.qpType = it.type || "";
+						tile.setAttribute("role", "button");
+						tile.tabIndex = 0;
+						const box = document.createElement("div");
+						box.className = "lcl-qp-tile-box";
+						const img = document.createElement("img");
+						img.className = "lcl-qp-tile-img";
+						img.alt = "";
+						img.loading = "lazy";
+						img.decoding = "async";
+						if (it.image) img.src = it.image;
+						const pb = document.createElement("button");
+						pb.type = "button";
+						pb.className = "lcl-qp-tile-play";
+						pb.dataset.playContextUri = it.uri || "";
+						pb.dataset.playContextName = it.name || "";
+						pb.setAttribute("aria-label", `Play ${it.name}`);
+						pb.innerHTML = LCL_ICONS.play;
+						pb.addEventListener("click", (e) => { e.stopPropagation(); toggleOrPlayCollection(it.uri); });
+						box.append(img, pb);
+						const t = document.createElement("div");
+						t.className = "lcl-qp-tile-title";
+						t.textContent = it.name;
+						const sub = document.createElement("div");
+						sub.className = "lcl-qp-tile-sub";
+						sub.textContent = it.subtitle || (it.type === "album" ? "Album" : "Playlist");
+						tile.append(box, t, sub);
+						tile.addEventListener("click", () => openView("detail", { type: it.type, uri: it.uri, name: it.name, image: it.image, subtitle: it.subtitle || (it.type === "album" ? "Album" : "Playlist") }));
+						tile.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openView("detail", { type: it.type, uri: it.uri, name: it.name, image: it.image, subtitle: it.subtitle || (it.type === "album" ? "Album" : "Playlist") }); } });
+						jumpGrid.appendChild(tile);
+					}
+					qpCard.hidden = qpItems.length === 0;
+				};
+				renderHomeQuickPlay();
+
+				// Playlists: Clean stacked list rows balanced against Quick Play (excludes Pinned & zero Liked Songs)
 				homePlList.textContent = "";
-				for (const pl of lclState.playlists.slice(0, 7)) {
+				const pinnedPlSet = new Set(lclState.pinned.map((x) => canonicalCollectionUri(x?.uri)).filter(Boolean));
+				const homeUnpinnedPlaylists = lclState.playlists.filter((pl) => !pinnedPlSet.has(canonicalCollectionUri(pl?.uri)));
+				for (const pl of homeUnpinnedPlaylists.slice(0, 7)) {
 					const row = document.createElement("button");
 					row.type = "button";
 					row.className = "lcl-pl-list-row";
+					row.dataset.playlistUri = canonicalCollectionUri(pl.uri || "");
 					const img = document.createElement("img");
 					img.className = "lcl-pl-list-img";
 					img.alt = "";
@@ -12866,7 +13823,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					row.addEventListener("click", () => openView("detail", { type: "playlist", uri: pl.uri, name: pl.name, image: pl.image, subtitle: "Playlist" }));
 					homePlList.appendChild(row);
 				}
-				plListCard.hidden = lclState.playlists.length === 0;
+				plListCard.hidden = homeUnpinnedPlaylists.length === 0;
 
 				// Saved Albums
 				albRow.textContent = "";
@@ -12914,14 +13871,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				lclState.libViewSort = lclState.libViewSort === "az" ? "default" : "az";
 				renderFullLibraryView();
 			});
-			const libRefreshBtn = document.createElement("button");
-			libRefreshBtn.type = "button";
-			libRefreshBtn.className = "lcl-tonal-icon-btn";
-			libRefreshBtn.title = "Refresh library";
-			libRefreshBtn.setAttribute("aria-label", "Refresh library");
-			libRefreshBtn.innerHTML = LCL_ICONS.refresh;
-			libRefreshBtn.addEventListener("click", () => safe(hydrateAllData));
-			libHeadActions.append(libSortBtn, libRefreshBtn);
+			libHeadActions.append(libSortBtn);
 			libHead.append(libTitleWrap, libHeadActions);
 
 			const libControls = document.createElement("div");
@@ -13095,7 +14045,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				if (!pinCards.length && !plCards.length && !alCards.length) {
 					const em = document.createElement("div");
 					em.className = "lcl-empty-state";
-					em.textContent = q ? "Nothing in your library matches that filter." : "No items loaded yet. Tap refresh to try again.";
+					em.textContent = q ? "Nothing in your library matches that filter." : "No items in your library yet.";
 					libContent.appendChild(em);
 				}
 				syncCollectionPlayButtons();
@@ -13325,8 +14275,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				if (!uri) return [];
 				const out = [];
 				try {
-					const res = await Spicetify.Platform?.PlaylistAPI?.getContents?.(uri, { limit: 100 });
-					for (const t of res?.items || []) {
+					const fetched = await fetchAllPlaylistItems(uri, { maxItems: 2500 });
+					for (const t of fetched.items || []) {
 						if (!t || !t.uri) continue;
 						out.push({
 							uri: t.uri,
@@ -13334,32 +14284,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							artist: (t.artists || []).filter(Boolean).map((a) => a.name).filter(Boolean).join(", "),
 							artistItems: (t.artists || []).filter((a) => a && a.name),
 							album: t.album?.name || "",
-							year: String(t.album?.releaseDate || t.album?.year || "").slice(0, 4),
+							year: String(t.album?.releaseDate || t.album?.release_date || t.album?.year || "").slice(0, 4),
 							image: pickBestImage(t.album?.images, 160) || pl.image || "",
 							durationMs: t.duration?.milliseconds || t.duration_ms || 0,
 						});
 					}
 				} catch {}
-				if (!out.length && uri.startsWith("spotify:playlist:") && Spicetify.CosmosAsync?.get) {
-					try {
-						const id = uri.split(":")[2];
-						const res = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}/tracks?limit=100`);
-						for (const e of res?.items || []) {
-							const t = e?.track;
-							if (!t || !t.uri) continue;
-							out.push({
-								uri: t.uri,
-								name: t.name || "Track",
-								artist: (t.artists || []).filter(Boolean).map((a) => a.name).filter(Boolean).join(", "),
-								artistItems: (t.artists || []).filter((a) => a && a.name),
-								album: t.album?.name || "",
-								year: String(t.album?.release_date || "").slice(0, 4),
-								image: pickBestImage(t.album?.images, 160),
-								durationMs: t.duration_ms || 0,
-							});
-						}
-					} catch {}
-				}
 				return out;
 			}
 
@@ -15096,23 +16026,33 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						} else if (payload.type === "playlist" && id && !restPlaylistFetched && Spicetify.CosmosAsync?.get) {
 							restPlaylistFetched = true;
 							try {
-								const plRest = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/playlists/" + encodeURIComponent(id) + "/tracks?limit=100");
-								const plItems = Array.isArray(plRest?.items) ? plRest.items : [];
-								const byUri = new Map();
-								for (let i = 0; i < plItems.length; i++) {
-									const t = plItems[i]?.track;
-									if (t?.uri) byUri.set(t.uri, t);
-								}
+								const pageOffsets = [];
 								for (const ut of unavailableTracks) {
 									if (ut.title) continue;
-									let match = (ut.uri && byUri.get(ut.uri)) || null;
-									if (!match && ut.rawIndex >= 0 && ut.rawIndex < plItems.length) {
-										match = plItems[ut.rawIndex]?.track || null;
+									const po = ut.rawIndex >= 0 ? Math.floor(ut.rawIndex / 100) * 100 : 0;
+									if (!pageOffsets.includes(po)) pageOffsets.push(po);
+									if (pageOffsets.length >= 5) break;
+								}
+								for (const pageOffset of pageOffsets) {
+									const plRest = await Spicetify.CosmosAsync.get("https://api.spotify.com/v1/playlists/" + encodeURIComponent(id) + "/tracks?limit=100&offset=" + pageOffset);
+									const plItems = Array.isArray(plRest?.items) ? plRest.items : [];
+									const byUri = new Map();
+									for (let i = 0; i < plItems.length; i++) {
+										const t = plItems[i]?.track;
+										if (t?.uri) byUri.set(t.uri, t);
 									}
-									if (!match) continue;
-									if (!ut.uri && match.uri) ut.uri = match.uri;
-									const artStr = Array.isArray(match.artists) ? match.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
-									applyResolvedMeta(ut, match.name, artStr, match.duration_ms || 0);
+									for (const ut of unavailableTracks) {
+										if (ut.title) continue;
+										let match = (ut.uri && byUri.get(ut.uri)) || null;
+										const localIdx = ut.rawIndex - pageOffset;
+										if (!match && ut.rawIndex >= 0 && localIdx >= 0 && localIdx < plItems.length) {
+											match = plItems[localIdx]?.track || null;
+										}
+										if (!match) continue;
+										if (!ut.uri && match.uri) ut.uri = match.uri;
+										const artStr = Array.isArray(match.artists) ? match.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
+										applyResolvedMeta(ut, match.name, artStr, match.duration_ms || 0);
+									}
 								}
 							} catch {}
 						}
@@ -15170,72 +16110,63 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					const uri = payload.uri || "";
 					const entityId = uri.split(":")[2] || "";
 					if (payload.type === "playlist" && uri.startsWith("spotify:playlist:")) {
-						const plRes = await Spicetify.Platform?.PlaylistAPI?.getContents?.(uri, { limit: 100 }).catch(() => null);
-						if (plRes?.items?.length) {
-							for (let i = 0; i < plRes.items.length; i++) {
-								const t = plRes.items[i];
-								ingestRawTrack(t, {
-									uri: t?.uri || "",
-									uid: t?.uid || "",
-									artist: t?.artists?.map((a) => a.name).join(", ") || "",
-									artists: extractTrackArtists(t),
-									albumUri: t?.album?.uri || "",
-									albumName: t?.album?.name || "",
-									image: pickBestImage(t?.album?.images, 160),
-									durationMs: t?.duration?.milliseconds || t?.duration_ms || 0,
-									rawIndex: i,
-									discNumber: t?.discNumber || t?.disc_number || 0,
-									trackNumber: t?.trackNumber || t?.track_number || 0,
-								});
-							}
-						} else if (Spicetify.CosmosAsync?.get) {
-							restPlaylistFetched = true;
-							const res = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/playlists/${encodeURIComponent(entityId)}/tracks?limit=100`);
-							const items = res?.items || [];
-							for (let i = 0; i < items.length; i++) {
-								const e = items[i];
-								const t = e?.track;
-								if (!t) continue;
-								ingestRawTrack(t, {
-									uri: t.uri || "",
-									artist: t.artists?.map((a) => a.name).join(", ") || "",
-									artists: extractTrackArtists(t),
-									albumUri: t.album?.uri || "",
-									albumName: t.album?.name || "",
-									image: pickBestImage(t.album?.images, 160),
-									durationMs: t.duration_ms || 0,
-									rawIndex: i,
-									discNumber: t.disc_number || 0,
-									trackNumber: t.track_number || 0,
-								});
-							}
+						const plFetch = await fetchAllPlaylistItems(uri, { maxItems: 10000 });
+						restPlaylistFetched = plFetch.source === "rest";
+						const plItems = plFetch.items || [];
+						for (let i = 0; i < plItems.length; i++) {
+							const t = plItems[i];
+							if (!t) continue;
+							ingestRawTrack(t, {
+								uri: t.uri || "",
+								uid: t.uid || "",
+								artist: t.artists?.map((a) => a.name).join(", ") || "",
+								artists: extractTrackArtists(t),
+								albumUri: t.album?.uri || "",
+								albumName: t.album?.name || "",
+								image: pickBestImage(t.album?.images, 160),
+								durationMs: t.duration?.milliseconds || t.duration_ms || 0,
+								rawIndex: i,
+								discNumber: t.discNumber || t.disc_number || 0,
+								trackNumber: t.trackNumber || t.track_number || 0,
+							});
 						}
 					} else if (payload.type === "album" && uri.startsWith("spotify:album:")) {
 						const GET_ALBUM_DEF = Spicetify.GraphQL?.Definitions?.getAlbum || { name: "getAlbum", operation: "query", sha256Hash: "0b6ce3511e1b02e4a40fa95440f992acbe85080eb308af9194322d708fc1914f", value: null };
 						if (Spicetify.GraphQL?.Request) {
 							try {
-								const gql = await Spicetify.GraphQL.Request(GET_ALBUM_DEF, { uri, locale: "", offset: 0, limit: 100 });
-								const al = gql?.data?.albumUnion;
-								if (al?.name && (!payload.name || payload.name === "Album")) title.textContent = al.name;
-								albumArtists = extractTrackArtists(al);
-								const gqlCover = pickBestImage(al?.coverArt?.sources, 300);
-								if (gqlCover && !art.src) art.src = gqlCover;
-								const gqlItems = al?.tracksV2?.items || al?.tracks?.items || [];
-								for (let i = 0; i < gqlItems.length; i++) {
-									const item = gqlItems[i];
-									const t = item?.track || item;
-									if (!t) continue;
-									const tArtists = extractTrackArtists(t);
-									ingestRawTrack(t, {
-										uri: t.uri || "",
-										artist: tArtists.map((a) => a.name).join(", ") || albumArtists.map((a) => a.name).join(", "),
-										artists: tArtists.length ? tArtists : albumArtists,
-										image: payload.image || gqlCover || "",
-										durationMs: t.duration?.totalMilliseconds || t.duration_ms || 0,
-										rawIndex: i,
-										discNumber: t.discNumber || t.disc_number || 0,
-										trackNumber: t.trackNumber || t.track_number || 0,
-									});
+								let alOffset = 0;
+								let gqlCover = "";
+								while (alOffset < 1000) {
+									const gql = await Spicetify.GraphQL.Request(GET_ALBUM_DEF, { uri, locale: "", offset: alOffset, limit: 100 });
+									const al = gql?.data?.albumUnion;
+									if (alOffset === 0) {
+										if (al?.name && (!payload.name || payload.name === "Album")) title.textContent = al.name;
+										albumArtists = extractTrackArtists(al);
+										gqlCover = pickBestImage(al?.coverArt?.sources, 300);
+										if (gqlCover && !art.src) art.src = gqlCover;
+									}
+									const gqlItems = al?.tracksV2?.items || al?.tracks?.items || [];
+									if (!gqlItems.length) break;
+									for (let i = 0; i < gqlItems.length; i++) {
+										const item = gqlItems[i];
+										const t = item?.track || item;
+										if (!t) continue;
+										const tArtists = extractTrackArtists(t);
+										ingestRawTrack(t, {
+											uri: t.uri || "",
+											artist: tArtists.map((a) => a.name).join(", ") || albumArtists.map((a) => a.name).join(", "),
+											artists: tArtists.length ? tArtists : albumArtists,
+											image: payload.image || gqlCover || "",
+											durationMs: t.duration?.totalMilliseconds || t.duration_ms || 0,
+											rawIndex: alOffset + i,
+											discNumber: t.discNumber || t.disc_number || 0,
+											trackNumber: t.trackNumber || t.track_number || 0,
+										});
+									}
+									const totalCount = Number(al?.tracksV2?.totalCount || al?.tracks?.totalCount || 0);
+									alOffset += gqlItems.length;
+									if (totalCount > 0 && alOffset >= totalCount) break;
+									if (totalCount === 0 || gqlItems.length < 100) break;
 								}
 							} catch {}
 						}
@@ -15286,15 +16217,40 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 				if (tracks.length) {
 					list.hidden = false;
-					tracks.forEach((tr, i) => list.appendChild(makeTrackRow({
-						...tr,
-						idx: i + 1,
-						contextUri: payload.uri,
-						highlighted: Boolean(payload.highlightTrackUri && tr.uri === payload.highlightTrackUri),
-					})));
-					if (payload.highlightTrackUri) {
-						const hlRow = list.querySelector(".lcl-track-row.is-highlighted");
-						if (hlRow) requestAnimationFrame(() => safe(() => hlRow.scrollIntoView?.({ behavior: "smooth", block: "center" })));
+					const CHUNK = 120;
+					let scrolledHighlight = false;
+					const mountRange = (start, end) => {
+						const frag = document.createDocumentFragment();
+						for (let i = start; i < end; i++) {
+							const tr = tracks[i];
+							frag.appendChild(makeTrackRow({
+								...tr,
+								idx: i + 1,
+								contextUri: payload.uri,
+								highlighted: Boolean(payload.highlightTrackUri && tr.uri === payload.highlightTrackUri),
+							}));
+						}
+						list.appendChild(frag);
+						if (!scrolledHighlight && payload.highlightTrackUri) {
+							const hlRow = list.querySelector(".lcl-track-row.is-highlighted");
+							if (hlRow) {
+								scrolledHighlight = true;
+								requestAnimationFrame(() => safe(() => hlRow.scrollIntoView?.({ behavior: "smooth", block: "center" })));
+							}
+						}
+					};
+					const firstEnd = Math.min(tracks.length, CHUNK);
+					mountRange(0, firstEnd);
+					if (firstEnd < tracks.length) {
+						let cursor = firstEnd;
+						const pump = () => {
+							if (lclState.detailPayload !== payload) return;
+							const nextEnd = Math.min(tracks.length, cursor + CHUNK);
+							mountRange(cursor, nextEnd);
+							cursor = nextEnd;
+							if (cursor < tracks.length) requestAnimationFrame(pump);
+						};
+						requestAnimationFrame(pump);
 					}
 				} else {
 					list.hidden = true;
@@ -16523,6 +17479,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						pushBrowserHistoryStep();
 					}
 				}
+				const prevView = lclState.view;
 				lclState.view = view;
 				lclState.detailPayload = payload;
 				homeView.hidden = view !== "home";
@@ -16536,9 +17493,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					topSearchClear.hidden = true;
 					topSearchKbd.hidden = false;
 				}
-				if (view === "home" && lclState.homeDirty) {
-					lclState.homeDirty = false;
-					safe(renderHomeShelves);
+				if (view === "home") {
+					if (lclState.homeDirty) {
+						lclState.homeDirty = false;
+						safe(renderHomeShelves);
+					}
+					safe(() => refreshHomeAuto(prevView !== "home"));
 				}
 				if (view === "library") {
 					if (payload?.filter === "all" || payload?.filter === "pinned" || payload?.filter === "playlists" || payload?.filter === "albums") {
@@ -16546,7 +17506,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					}
 					lclState.libraryDirty = false;
 					renderFullLibraryView();
-					if (!lclState.playlists.length && !lclState.albums.length) safe(hydrateAllData);
+					safe(() => refreshLibraryAuto(prevView !== "library"));
 				}
 				if (view === "explore") {
 					if (lclState.exploreScope === "library" && (!lclState.libIndex || lclState.libIndexDirty || Date.now() - lclState.libIndexBuiltAt > 60000)) {
@@ -17543,7 +18503,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				for (const [id, name] of PERF_MODES) cmds.push({ group: "Profile", label: name, hint: perfProfile() === id ? "Active" : "Switch", run: () => setPerfProfile(id) });
 				for (const [id, name] of BG_MODES) cmds.push({ group: "Backdrop", label: name, hint: backgroundMode() === id ? "Active" : "Switch", run: () => setBackgroundMode(id) });
 				for (const [id, name] of PANEL_MODES) cmds.push({ group: "Glass", label: name, hint: panelsMode() === id ? "Active" : "Switch", run: () => setPanelsMode(id) });
-				for (const [id, name] of APPEARANCE_MODES) cmds.push({ group: "Theme", label: name, hint: appearanceMode() === id ? "Active" : "Switch", run: () => { store(APPEARANCE_KEY, id); applyMode(); } });
+				for (const [id, name] of APPEARANCE_MODES) cmds.push({ group: "Theme", label: name, hint: appearanceMode() === id ? "Active" : "Switch", run: () => setAppearanceMode(id) });
 				for (const pl of lclState.playlists) cmds.push({ group: "Playlist", label: pl.name, hint: "Open", run: () => { toggleTheater(false); setPortal(false); openView("detail", { type: "playlist", uri: pl.uri, name: pl.name, image: pl.image, subtitle: "Playlist" }); } });
 				for (const al of lclState.albums) cmds.push({ group: "Album", label: al.name, hint: al.subtitle || "Album", run: () => { toggleTheater(false); setPortal(false); openView("detail", { type: "album", uri: al.uri, name: al.name, image: al.image, subtitle: al.subtitle }); } });
 				return cmds;
@@ -17624,32 +18584,18 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				const cached = lclState.playlistTrackCache.get(plUri);
 				if (cached && Date.now() - cached.at < 90000) return cached;
 				const entry = { at: Date.now(), uris: new Set(), uids: new Map() };
-				if (Spicetify.Platform?.PlaylistAPI?.getContents) {
-					try {
-						const res = await Spicetify.Platform.PlaylistAPI.getContents(plUri, { limit: 1000 });
-						for (const t of res?.items || []) {
-							if (!t?.uri) continue;
-							entry.uris.add(t.uri);
-							if (typeof t.uid === "string" && t.uid.length > 0) {
-								let list = entry.uids.get(t.uri);
-								if (!list) { list = []; entry.uids.set(t.uri, list); }
-								list.push(String(t.uid));
-							}
+				try {
+					const fetched = await fetchAllPlaylistItems(plUri, { maxItems: 10000 });
+					for (const t of fetched.items || []) {
+						if (!t?.uri) continue;
+						entry.uris.add(t.uri);
+						if (typeof t.uid === "string" && t.uid.length > 0) {
+							let list = entry.uids.get(t.uri);
+							if (!list) { list = []; entry.uids.set(t.uri, list); }
+							list.push(String(t.uid));
 						}
-					} catch {}
-				}
-				if (!entry.uris.size && String(plUri).startsWith("spotify:playlist:") && Spicetify.CosmosAsync?.get) {
-					try {
-						const pid = String(plUri).split(":").pop();
-						if (pid) {
-							const res = await Spicetify.CosmosAsync.get(`https://api.spotify.com/v1/playlists/${encodeURIComponent(pid)}/tracks?limit=100`);
-							for (const e of res?.items || []) {
-								const uri = e?.track?.uri;
-								if (uri) entry.uris.add(uri);
-							}
-						}
-					} catch {}
-				}
+					}
+				} catch {}
 				setCappedMap(lclState.playlistTrackCache, plUri, entry, 40);
 				return entry;
 			}
@@ -18405,6 +19351,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			async function hydrateAllData() {
 				await Promise.all([loadLclPlaylists(true), loadLclAlbums(true), loadLclRecentAndTop(), loadLclUser()]);
 				await loadLclPinned(true);
+				safe(() => beginActiveListenSession(() => safe(requestHomeShelvesRender)));
 				requestHomeShelvesRender();
 				requestLibraryRender();
 				if (lclState.spotlightOpen) renderSpotlightResults();
@@ -18612,13 +19559,25 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						safe(syncActiveLyricsHost);
 					}
 				}, 120);
+				if (recordLivePlayForQuickPlay(() => safe(requestHomeShelvesRender))) safe(requestHomeShelvesRender);
 				if (Date.now() - (lclState.lastRecentFetchAt || 0) >= 15000) {
 					lclState.lastRecentFetchAt = Date.now();
-					safe(() => loadLclRecentAndTop().then(() => { safe(renderHomeRecentlyPlayed); }));
+					safe(() => loadLclRecentAndTop().then(() => { safe(renderHomeRecentlyPlayed); safe(requestHomeShelvesRender); }));
 				}
 				setTimeout(() => safe(prefetchCurrentArtists), 150);
 			});
 			Spicetify.Player?.addEventListener?.("onplaypause", () => {
+				const playingNow = safePlayer(() => Boolean(Spicetify.Player?.isPlaying?.()), false);
+				if (!playingNow) {
+					if (flushActiveListenSession(() => safe(requestHomeShelvesRender))) safe(requestHomeShelvesRender);
+					if (lclState.activeListenSession) lclState.activeListenSession.startedAt = 0;
+				} else {
+					if (!lclState.activeListenSession) {
+						safe(() => beginActiveListenSession(() => safe(requestHomeShelvesRender)));
+					} else {
+						lclState.activeListenSession.startedAt = Date.now();
+					}
+				}
 				safe(() => recordCurrentCollectionProgress(true));
 				safe(syncAllPlayback);
 				safe(refreshLclQueue);

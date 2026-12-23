@@ -5692,6 +5692,9 @@ html.lm-light .lcl-cover-card.is-dragging .lcl-cover-box {
 	gap: 16px;
 	align-items: stretch;
 }
+.lcl-home-duo:has(> .lcl-soft-card[hidden]) {
+	grid-template-columns: 1fr;
+}
 .lcl-qp-card,
 .lcl-pl-list-card {
 	display: flex;
