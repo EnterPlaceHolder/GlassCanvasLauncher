@@ -10578,6 +10578,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		artistCache: new Map(),
 		trackMetaCache: new Map(),
 		serverListenScores: { albums: new Map(), playlists: new Map() },
+		homeGqlCache: { fetchedAt: 0, homeShorts: [], homeHabitShelves: [], homeRecentShelf: [] },
 		quickPlayDiagnostics: { refreshedAt: 0, sources: {}, topAlbums: [], topPlaylists: [] },
 		homeRefreshInFlight: false,
 		lastHomeAutoRefreshAt: 0,
@@ -11253,7 +11254,44 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 	}
 
 	const LCL_LISTEN_STATS_KEY = "lcl-listen-stats-v4";
+	const LCL_DIRECT_ALBUMS_KEY = "lcl-direct-albums-v1";
 	try { localStorage.removeItem("lcl-listen-stats-v1"); localStorage.removeItem("lcl-listen-stats-v2"); localStorage.removeItem("lcl-listen-stats-v3"); } catch {}
+	function isBlockedQuickPlayPlaylist(uri, name = "") {
+		const canon = normPinUri(uri);
+		if (canon === "spotify:collection:tracks") return true;
+		if (/^spotify:playlist:37i9dQZF1EYkqdzj/i.test(canon)) return true;
+		if (canon === "spotify:playlist:37i9dQZF1EP6YuccBxUcC1") return true;
+		const cleanName = String(name || "").trim();
+		if (cleanName && /^(dj|your dj|daylist)$/i.test(cleanName)) return true;
+		return false;
+	}
+	function readDirectAlbumEvidence(nowMs = Date.now()) {
+		const out = {};
+		try {
+			const parsed = JSON.parse(localStorage.getItem(LCL_DIRECT_ALBUMS_KEY) || "null");
+			if (parsed && typeof parsed === "object") {
+				for (const [k, v] of Object.entries(parsed)) {
+					const canon = normPinUri(k);
+					const ts = Number(v) || 0;
+					if (canon && canon.startsWith("spotify:album:") && ts > 0 && (nowMs - ts) <= 14 * 86400000) {
+						out[canon] = ts;
+					}
+				}
+			}
+		} catch {}
+		return out;
+	}
+	function writeDirectAlbumEvidence(map, nowMs = Date.now()) {
+		try {
+			const kept = Object.entries(map || {})
+				.filter(([k, v]) => k.startsWith("spotify:album:") && (nowMs - (Number(v) || 0)) <= 14 * 86400000)
+				.sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0))
+				.slice(0, 80);
+			const obj = {};
+			for (const [k, v] of kept) obj[k] = Number(v) || nowMs;
+			localStorage.setItem(LCL_DIRECT_ALBUMS_KEY, JSON.stringify(obj));
+		} catch {}
+	}
 	function localDayKey(ms = Date.now()) {
 		const d = new Date(Number(ms) || Date.now());
 		return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
@@ -11507,7 +11545,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		if (active.albUri && active.albUri.startsWith("spotify:album:")) {
 			creditBucket(stats.albums, active.albUri, active.meta?.album, false);
 		}
-		if (active.ctxUri && active.ctxUri.startsWith("spotify:playlist:")) {
+		if (active.ctxUri && active.ctxUri.startsWith("spotify:playlist:") && !isBlockedQuickPlayPlaylist(active.ctxUri, active.meta?.playlist?.name)) {
 			creditBucket(stats.playlists, active.ctxUri, active.meta?.playlist, true);
 		}
 		if (changed) {
@@ -11633,6 +11671,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		};
 		const fetchWeb = (url) => (typeof cosmosGet === "function" ? cosmosGet(url) : Promise.resolve(null));
 
+		const homeCache = lclState.homeGqlCache || { fetchedAt: 0, homeShorts: [], homeHabitShelves: [], homeRecentShelf: [] };
+		const useHomeCache = (now - (Number(homeCache.fetchedAt) || 0)) < 15 * 60 * 1000 && (homeCache.homeShorts.length > 0 || homeCache.homeHabitShelves.length > 0);
 		const [
 			topShortGqlRes,
 			topMidGqlRes,
@@ -11644,7 +11684,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		] = await Promise.allSettled([
 			fetchUserTopGql("SHORT_TERM"),
 			fetchUserTopGql("MID_TERM"),
-			fetchHomeGql(),
+			useHomeCache ? Promise.resolve(null) : fetchHomeGql(),
 			fetchPlayHistory(),
 			fetchWeb("https://api.spotify.com/v1/me/player/recently-played?limit=50"),
 			fetchWeb("https://api.spotify.com/v1/me/top/tracks?limit=50&time_range=short_term"),
@@ -11693,7 +11733,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				// Strict context separation: ONLY credit an album when played directly from that album context
 				if (ctxUri.startsWith("spotify:album:")) {
 					touchStat(rpAlbStats, ctxUri, durMs, playedMs, dk, { name: t.album?.name || "", subtitle: artistStr || "Album", image: albImg }, t.uri);
-				} else if (ctxUri.startsWith("spotify:playlist:")) {
+				} else if (ctxUri.startsWith("spotify:playlist:") && !isBlockedQuickPlayPlaylist(ctxUri)) {
 					touchStat(rpPlStats, ctxUri, durMs, playedMs, dk, { subtitle: "Playlist" }, t.uri);
 				}
 				if (!seen.has(t.uri) && webRecentTracks.length < 12) {
@@ -11729,78 +11769,118 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		if (webRecentTracks.length) lclState.recentTracks = webRecentTracks;
 		else if (nativeRecentTracks.length) lclState.recentTracks = nativeRecentTracks;
 
-		// Parse native GraphQL home FIRST so directAlbumEvidence is known before track-only endpoints
-		const homeData = valOf(homeGqlRes);
-		const homeSections = homeData?.data?.home?.sectionContainer?.sections?.items || [];
-		const homeShorts = [];
-		const homeHabitShelves = [];
-		const homeRecentShelf = [];
-		const extractHomeEntity = (item) => {
-			const data = item?.content?.data;
-			if (!data) return null;
-			const canon = normPinUri(data.uri || item?.uri || "");
-			if (!canon || canon === "spotify:collection:tracks") return null;
-			if (data.__typename === "Album" || canon.startsWith("spotify:album:")) {
-				const artistStr = Array.isArray(data.artists?.items) ? data.artists.items.map((a) => a?.profile?.name).filter(Boolean).join(", ") : "";
-				return {
-					type: "album",
-					uri: canon,
-					name: data.name || "",
-					subtitle: artistStr || "Album",
-					image: pickBestImage(data.coverArt?.sources, 300),
-				};
+		// Parse native GraphQL home FIRST (with 15-min snapshot cache so Home re-opens stay 100% consistent)
+		let homeShorts = [];
+		let homeHabitShelves = [];
+		let homeRecentShelf = [];
+		if (useHomeCache) {
+			homeShorts = homeCache.homeShorts.slice();
+			homeHabitShelves = homeCache.homeHabitShelves.slice();
+			homeRecentShelf = homeCache.homeRecentShelf.slice();
+		} else {
+			const homeData = valOf(homeGqlRes);
+			const homeSections = homeData?.data?.home?.sectionContainer?.sections?.items || [];
+			const extractHomeEntity = (item) => {
+				const data = item?.content?.data;
+				if (!data) return null;
+				const canon = normPinUri(data.uri || item?.uri || "");
+				if (!canon || canon === "spotify:collection:tracks") return null;
+				if (data.__typename === "Album" || canon.startsWith("spotify:album:")) {
+					const artistStr = Array.isArray(data.artists?.items) ? data.artists.items.map((a) => a?.profile?.name).filter(Boolean).join(", ") : "";
+					return {
+						type: "album",
+						uri: canon,
+						name: data.name || "",
+						subtitle: artistStr || "Album",
+						image: pickBestImage(data.coverArt?.sources, 300),
+					};
+				}
+				if (data.__typename === "Playlist" || canon.startsWith("spotify:playlist:")) {
+					if (isBlockedQuickPlayPlaylist(canon, data.name)) return null;
+					const imgSources = data.images?.items?.[0]?.sources || data.images?.sources || [];
+					return {
+						type: "playlist",
+						uri: canon,
+						name: data.name || "",
+						subtitle: "Playlist",
+						image: pickBestImage(imgSources, 300),
+					};
+				}
+				return null;
+			};
+			const habitTitleRe = /^(jump\s*back\s*in|heavy\s*rotation|your\s*heavy\s*rotation)$/i;
+			for (const sec of homeSections) {
+				const tname = sec?.data?.__typename || "";
+				const title = String(sec?.data?.title?.transformedLabel || "").trim();
+				const sItems = sec?.sectionItems?.items || [];
+				if (!Array.isArray(sItems) || !sItems.length) continue;
+				if (tname === "HomeShortsSectionData") {
+					for (const it of sItems) {
+						const ent = extractHomeEntity(it);
+						if (ent) homeShorts.push(ent);
+					}
+				} else if (tname === "HomeRecentlyPlayedSectionData") {
+					for (const it of sItems) {
+						const ent = extractHomeEntity(it);
+						if (ent) homeRecentShelf.push(ent);
+					}
+				} else if ((tname === "HomeGenericSectionData" || tname === "HomeGridSectionData") && habitTitleRe.test(title)) {
+					for (const it of sItems) {
+						const ent = extractHomeEntity(it);
+						if (ent) homeHabitShelves.push(ent);
+					}
+				}
 			}
-			if (data.__typename === "Playlist" || canon.startsWith("spotify:playlist:")) {
-				const imgSources = data.images?.items?.[0]?.sources || data.images?.sources || [];
-				return {
-					type: "playlist",
-					uri: canon,
-					name: data.name || "",
-					subtitle: "Playlist",
-					image: pickBestImage(imgSources, 300),
-				};
-			}
-			return null;
-		};
-		const habitTitleRe = /jump\s*back\s*in|heavy\s*rotation|on\s*repeat|your\s*top|most\s*played|replay|favorites?/i;
-		for (const sec of homeSections) {
-			const tname = sec?.data?.__typename || "";
-			const title = String(sec?.data?.title?.transformedLabel || "");
-			const sItems = sec?.sectionItems?.items || [];
-			if (!Array.isArray(sItems) || !sItems.length) continue;
-			if (tname === "HomeShortsSectionData") {
-				for (const it of sItems) {
-					const ent = extractHomeEntity(it);
-					if (ent) homeShorts.push(ent);
-				}
-			} else if (tname === "HomeRecentlyPlayedSectionData") {
-				for (const it of sItems) {
-					const ent = extractHomeEntity(it);
-					if (ent) homeRecentShelf.push(ent);
-				}
-			} else if ((tname === "HomeGenericSectionData" || tname === "HomeGridSectionData") && habitTitleRe.test(title)) {
-				for (const it of sItems) {
-					const ent = extractHomeEntity(it);
-					if (ent) homeHabitShelves.push(ent);
-				}
+			if (homeShorts.length > 0 || homeHabitShelves.length > 0) {
+				lclState.homeGqlCache = { fetchedAt: now, homeShorts: homeShorts.slice(), homeHabitShelves: homeHabitShelves.slice(), homeRecentShelf: homeRecentShelf.slice() };
+			} else if (homeCache.homeShorts.length > 0 || homeCache.homeHabitShelves.length > 0) {
+				homeShorts = homeCache.homeShorts.slice();
+				homeHabitShelves = homeCache.homeHabitShelves.slice();
+				homeRecentShelf = homeCache.homeRecentShelf.slice();
 			}
 		}
 		sources.homeShorts = homeShorts.length;
 		sources.homeHabit = homeHabitShelves.length;
 
+		// Library-or-played filter prevents unsaved Spotify promo/algorithmic items from leaking into Quick Play
+		const savedAlbumSet = new Set(lclState.albums.map((a) => normPinUri(a?.uri)).filter(Boolean));
+		const savedPlaylistSet = new Set(lclState.playlists.map((p) => normPinUri(p?.uri)).filter(Boolean));
+		const isAllowedHomeEntity = (ent) => {
+			if (!ent?.uri) return false;
+			if (ent.type === "playlist") {
+				if (isBlockedQuickPlayPlaylist(ent.uri, ent.name)) return false;
+				return savedPlaylistSet.size === 0 || savedPlaylistSet.has(ent.uri) || rpPlStats.has(ent.uri) || Boolean(localStats.playlists?.[ent.uri]);
+			}
+			if (ent.type === "album") {
+				return savedAlbumSet.size === 0 || savedAlbumSet.has(ent.uri) || rpAlbStats.has(ent.uri) || Boolean(localStats.albums?.[ent.uri]);
+			}
+			return false;
+		};
+		homeShorts = homeShorts.filter(isAllowedHomeEntity);
+		homeHabitShelves = homeHabitShelves.filter(isAllowedHomeEntity);
+		homeRecentShelf = homeRecentShelf.filter(isAllowedHomeEntity);
+
 		const albScores = new Map();
 		const plScores = new Map();
 		const topConfirmedAlbums = new Set();
-		const directAlbumEvidence = new Set();
+		const directAlbumMap = readDirectAlbumEvidence(now);
+		const directAlbumEvidence = new Set(Object.keys(directAlbumMap));
+		let directAlbumDirty = false;
+		const markDirectAlbum = (canon) => {
+			if (!canon || !canon.startsWith("spotify:album:")) return;
+			directAlbumEvidence.add(canon);
+			directAlbumMap[canon] = now;
+			directAlbumDirty = true;
+		};
 		for (const ent of homeShorts) {
-			if (ent.type === "album") directAlbumEvidence.add(ent.uri);
+			if (ent.type === "album") markDirectAlbum(ent.uri);
 		}
 		for (const ent of homeHabitShelves) {
-			if (ent.type === "album") directAlbumEvidence.add(ent.uri);
+			if (ent.type === "album") markDirectAlbum(ent.uri);
 		}
 		for (const [rawUri, loc] of Object.entries(localStats.albums || {})) {
 			const canon = normPinUri(rawUri);
-			if (canon && scoreLocalHabitEntry(loc, now, "album").qualified) directAlbumEvidence.add(canon);
+			if (canon && scoreLocalHabitEntry(loc, now, "album").qualified) markDirectAlbum(canon);
 		}
 
 		const addServerScore = (map, canon, score, meta = null) => {
@@ -11822,11 +11902,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		for (const [canon, st] of rpAlbStats.entries()) {
 			const dayCount = st.days.size;
 			if (st.tracks.size >= 4 && (dayCount >= 2 || st.plays >= 5 || st.ms >= 20 * 60 * 1000)) {
-				directAlbumEvidence.add(canon);
+				markDirectAlbum(canon);
 				const sc = (st.ms / 3600000) * 18 + st.plays * 1.4 + (dayCount >= 2 ? dayCount * 10 : 0);
 				addServerScore(albScores, canon, sc, { activeDays: dayCount, totalMs: st.ms, lastPlayedAt: st.lastPlayedAt, name: st.name, subtitle: st.subtitle, image: st.image });
 			}
 		}
+		if (directAlbumDirty) writeDirectAlbumEvidence(directAlbumMap, now);
 		for (const [canon, st] of rpPlStats.entries()) {
 			const dayCount = st.days.size;
 			if (dayCount >= 2 || st.plays >= 5 || st.ms >= 20 * 60 * 1000) {
@@ -12016,7 +12097,11 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		if (missingPls.length) {
 			await Promise.all(missingPls.map((u) => hydrateQuickPlayPlaylistMeta(u).catch(() => null)));
 		}
-		lclState.serverListenScores = { albums: albScores, playlists: plScores };
+		const prevSrv = lclState.serverListenScores || { albums: new Map(), playlists: new Map() };
+		lclState.serverListenScores = {
+			albums: albScores.size > 0 ? albScores : prevSrv.albums,
+			playlists: plScores.size > 0 ? plScores : prevSrv.playlists,
+		};
 		lclState.quickPlayDiagnostics = {
 			...(lclState.quickPlayDiagnostics || { topAlbums: [], topPlaylists: [] }),
 			refreshedAt: Date.now(),
@@ -13671,6 +13756,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							const it = libList[i];
 							const canon = normPinUri(it?.uri || "");
 							if (!canon || canon === "spotify:collection:tracks" || !canon.startsWith(prefix)) continue;
+							if (type === "playlist" && isBlockedQuickPlayPlaylist(canon, it.name)) continue;
 							const rec = ensure(canon, i);
 							if (it.name) rec.name = it.name;
 							if (it.subtitle) rec.subtitle = it.subtitle;
@@ -13679,6 +13765,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						for (const [rawUri, loc] of Object.entries(localBucket || {})) {
 							const canon = normPinUri(rawUri);
 							if (!canon || canon === "spotify:collection:tracks" || !canon.startsWith(prefix) || !loc) continue;
+							if (type === "playlist" && isBlockedQuickPlayPlaylist(canon, loc.name)) continue;
 							const ev = scoreLocalHabitEntry(loc, now, type);
 							if (!ev.qualified) continue;
 							const rec = ensure(canon);
@@ -13694,6 +13781,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 							for (const [rawUri, srv] of serverMap.entries()) {
 								const canon = normPinUri(rawUri);
 								if (!canon || canon === "spotify:collection:tracks" || !canon.startsWith(prefix) || !srv) continue;
+								if (type === "playlist" && isBlockedQuickPlayPlaylist(canon, srv.name)) continue;
 								if (!((Number(srv.score) || 0) > 0)) continue;
 								const rec = ensure(canon);
 								rec.totalScore += Number(srv.score) || 0;
@@ -13725,7 +13813,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 								if (b.activeDays !== a.activeDays) return b.activeDays - a.activeDays;
 								if (b.totalMs !== a.totalMs) return b.totalMs - a.totalMs;
 								if (a.isUnbackedCurrent !== b.isUnbackedCurrent) return a.isUnbackedCurrent ? 1 : -1;
-								return a.libIdx - b.libIdx;
+								if (a.libIdx !== b.libIdx) return a.libIdx - b.libIdx;
+								return String(a.uri).localeCompare(String(b.uri));
 							});
 					};
 
@@ -19349,8 +19438,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			}
 
 			async function hydrateAllData() {
-				await Promise.all([loadLclPlaylists(true), loadLclAlbums(true), loadLclRecentAndTop(), loadLclUser()]);
-				await loadLclPinned(true);
+				await Promise.all([loadLclPlaylists(true), loadLclAlbums(true), loadLclUser()]);
+				await Promise.all([loadLclPinned(true), loadLclRecentAndTop()]);
 				safe(() => beginActiveListenSession(() => safe(requestHomeShelvesRender)));
 				requestHomeShelvesRender();
 				requestLibraryRender();
