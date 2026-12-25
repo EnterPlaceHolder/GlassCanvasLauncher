@@ -10586,6 +10586,10 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		lastLibAutoRefreshAt: 0,
 		qpMetaCache: new Map(),
 		activeListenSession: null,
+		recentLocalFlushes: [],
+		lastCloudSyncAt: 0,
+		lastHiddenAt: 0,
+		cloudSyncInFlight: false,
 		artistPendingMap: new Map(),
 		motionCoverPending: new Map(),
 		lastFetchedNativeSig: "",
@@ -10982,6 +10986,13 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 
 	const LCL_CUSTOM_PINS_KEY = "lcl-custom-pins-v1";
 	const LCL_PINNED_ORDER_KEY = "lcl-pinned-order-v1";
+	const LCL_NATIVE_PIN_SIG_KEY = "lcl-native-pin-sig-v1";
+	function readLastNativePinSig() {
+		try { return String(localStorage.getItem(LCL_NATIVE_PIN_SIG_KEY) || ""); } catch { return ""; }
+	}
+	function writeLastNativePinSig(sig) {
+		try { localStorage.setItem(LCL_NATIVE_PIN_SIG_KEY, String(sig || "")); } catch {}
+	}
 	function normPinUri(uri) {
 		const raw = String(uri || "").trim().split("?")[0];
 		if (!raw) return "";
@@ -11163,11 +11174,28 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			} catch {}
 		}
 
-		const custom = readCustomPins();
-		const removedSet = new Set(custom.removed.map((u) => normPinUri(u)).filter(Boolean));
+		const nativeUris = out.map((it) => normPinUri(it.uri)).filter(Boolean);
+		const nativeUriSet = new Set(nativeUris);
+		const nativeSig = nativeUris.join("|");
+		const prevNativeSig = lclState.lastFetchedNativeSig || readLastNativePinSig();
+		const nativeChanged = Boolean(prevNativeSig && nativeSig !== prevNativeSig);
+
+		let custom = readCustomPins();
+		if (nativeChanged) {
+			const nextAdded = (custom.added || []).filter((it) => !nativeUriSet.has(normPinUri(it?.uri)));
+			const nextRemoved = nativeSig === ""
+				? []
+				: (custom.removed || []).filter((u) => !nativeUriSet.has(normPinUri(u)));
+			if (nextAdded.length !== (custom.added || []).length || nextRemoved.length !== (custom.removed || []).length) {
+				custom = { added: nextAdded, removed: nextRemoved };
+				writeCustomPins(custom);
+			}
+		}
+
+		const removedSet = new Set((custom.removed || []).map((u) => normPinUri(u)).filter(Boolean));
 		const filtered = out.filter((it) => !removedSet.has(normPinUri(it.uri)));
 		const keptSet = new Set(filtered.map((it) => normPinUri(it.uri)));
-		for (const item of custom.added) {
+		for (const item of custom.added || []) {
 			const canon = normPinUri(item?.uri);
 			if (!canon || removedSet.has(canon) || keptSet.has(canon)) continue;
 			const isAlbum = item?.type === "album" || canon.startsWith("spotify:album:");
@@ -11186,11 +11214,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			});
 		}
 
-		const nativeSig = out.map((it) => normPinUri(it.uri)).filter(Boolean).join("|");
-		if (nativeSig && lclState.lastFetchedNativeSig && nativeSig !== lclState.lastFetchedNativeSig) {
+		const shouldAdoptCloudOrder = nativeChanged || (!prevNativeSig && Boolean(nativeSig) && (custom.added || []).length === 0 && readPinnedOrder().join("|") !== nativeSig);
+		if (shouldAdoptCloudOrder) {
 			writePinnedOrder(filtered.map((it) => normPinUri(it.uri)).filter(Boolean));
 		}
 		lclState.lastFetchedNativeSig = nativeSig;
+		writeLastNativePinSig(nativeSig);
 		lclState.pinned = applyPinnedOrder(filtered);
 		return lclState.pinned;
 	}
@@ -11255,7 +11284,98 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 
 	const LCL_LISTEN_STATS_KEY = "lcl-listen-stats-v4";
 	const LCL_DIRECT_ALBUMS_KEY = "lcl-direct-albums-v1";
+	const LCL_INGESTED_PLAYS_KEY = "lcl-ingested-plays-v1";
 	try { localStorage.removeItem("lcl-listen-stats-v1"); localStorage.removeItem("lcl-listen-stats-v2"); localStorage.removeItem("lcl-listen-stats-v3"); } catch {}
+	function readIngestedPlayKeys() {
+		try {
+			const parsed = JSON.parse(localStorage.getItem(LCL_INGESTED_PLAYS_KEY) || "null");
+			if (Array.isArray(parsed)) return parsed.filter((k) => typeof k === "string" && k);
+		} catch {}
+		return [];
+	}
+	function writeIngestedPlayKeys(keys) {
+		try {
+			const arr = Array.from(new Set(keys || []));
+			if (arr.length > 250) arr.splice(0, arr.length - 250);
+			localStorage.setItem(LCL_INGESTED_PLAYS_KEY, JSON.stringify(arr));
+		} catch {}
+	}
+	function ingestCrossDeviceRecentlyPlayed(items) {
+		if (!Array.isArray(items) || !items.length) return 0;
+		const ingestedArr = readIngestedPlayKeys();
+		const ingestedSet = new Set(ingestedArr);
+		const localFlushes = Array.isArray(lclState.recentLocalFlushes) ? lclState.recentLocalFlushes : [];
+		const stats = readListenStats();
+		let ingestedCount = 0;
+
+		// Process oldest -> newest so 45-min session gap math is exact
+		const ordered = [];
+		for (let i = 0; i < items.length; i++) {
+			const e = items[i];
+			const t = e?.track;
+			const parsedMs = Date.parse(e?.played_at || "");
+			if (!t?.uri || !Number.isFinite(parsedMs) || parsedMs <= 0) continue;
+			ordered.push({ e, t, parsedMs });
+		}
+		ordered.sort((a, b) => a.parsedMs - b.parsedMs);
+
+		const creditCrossDevice = (bucket, uri, durMs, playedMs, trackUri, meta, isPlaylist) => {
+			if (!uri) return;
+			const dk = localDayKey(playedMs);
+			const prev = bucket[uri] && typeof bucket[uri] === "object"
+				? bucket[uri]
+				: { days: {}, lastPlayedAt: 0, name: "", subtitle: isPlaylist ? "Playlist" : "Album", image: "" };
+			if (!prev.days || typeof prev.days !== "object") prev.days = {};
+			const dayRec = prev.days[dk] && typeof prev.days[dk] === "object"
+				? prev.days[dk]
+				: { ms: 0, plays: 0, sessions: 0 };
+			dayRec.ms = (Number(dayRec.ms) || 0) + Math.min(Math.max(0, Number(durMs) || 180000), 600000);
+			dayRec.plays = (Number(dayRec.plays) || 0) + 1;
+			const prevLast = Number(prev.lastPlayedAt) || 0;
+			if (!dayRec.sessions || !prevLast || Math.abs(playedMs - prevLast) >= 45 * 60 * 1000) {
+				dayRec.sessions = (Number(dayRec.sessions) || 0) + 1;
+			}
+			prev.days[dk] = dayRec;
+			if (!isPlaylist && trackUri) {
+				if (!prev.tracks || typeof prev.tracks !== "object") prev.tracks = {};
+				prev.tracks[trackUri] = Math.max(Number(prev.tracks[trackUri]) || 0, playedMs);
+			}
+			if (playedMs > prevLast) prev.lastPlayedAt = playedMs;
+			if (meta?.name && !prev.name) prev.name = meta.name;
+			if (meta?.subtitle && (!prev.subtitle || prev.subtitle === "Album")) prev.subtitle = meta.subtitle;
+			if (meta?.image && !prev.image) prev.image = meta.image;
+			bucket[uri] = prev;
+		};
+
+		for (const { e, t, parsedMs } of ordered) {
+			const key = parsedMs + "|" + t.uri;
+			if (ingestedSet.has(key)) continue;
+			const alreadyCreditedLocally = localFlushes.some((f) => f && f.uri === t.uri && Math.abs(parsedMs - (Number(f.at) || 0)) <= 90000);
+			if (alreadyCreditedLocally) {
+				ingestedSet.add(key);
+				ingestedArr.push(key);
+				continue;
+			}
+			const ctxUri = normPinUri(e?.context?.uri || "");
+			const durMs = Number(t.duration_ms) || 180000;
+			const albImg = pickBestImage(t.album?.images, 300);
+			const artistStr = Array.isArray(t.artists) ? t.artists.map((a) => a?.name).filter(Boolean).join(", ") : "";
+			let credited = false;
+			if (ctxUri.startsWith("spotify:album:")) {
+				creditCrossDevice(stats.albums, ctxUri, durMs, parsedMs, t.uri, { name: t.album?.name || "", subtitle: artistStr || "Album", image: albImg }, false);
+				credited = true;
+			} else if (ctxUri.startsWith("spotify:playlist:") && !isBlockedQuickPlayPlaylist(ctxUri)) {
+				creditCrossDevice(stats.playlists, ctxUri, durMs, parsedMs, t.uri, { subtitle: "Playlist" }, true);
+				credited = true;
+			}
+			ingestedSet.add(key);
+			ingestedArr.push(key);
+			if (credited) ingestedCount++;
+		}
+		if (ingestedCount > 0) writeListenStats(stats);
+		if (ingestedArr.length !== readIngestedPlayKeys().length) writeIngestedPlayKeys(ingestedArr);
+		return ingestedCount;
+	}
 	function isBlockedQuickPlayPlaylist(uri, name = "") {
 		const canon = normPinUri(uri);
 		if (canon === "spotify:collection:tracks") return true;
@@ -11550,6 +11670,9 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		}
 		if (changed) {
 			active.creditedPlay = true;
+			if (!Array.isArray(lclState.recentLocalFlushes)) lclState.recentLocalFlushes = [];
+			lclState.recentLocalFlushes.push({ uri: active.uri, at: now });
+			if (lclState.recentLocalFlushes.length > 40) lclState.recentLocalFlushes.splice(0, lclState.recentLocalFlushes.length - 40);
 			writeListenStats(stats);
 		}
 		return changed;
@@ -11618,7 +11741,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		const curCtxCanon = normPinUri(curCtx?.uri || "");
 		const curPlayAlbUri = normPinUri(curItem?.album?.uri || (curCtxCanon.startsWith("spotify:album:") ? curCtxCanon : ""));
 		const curPlayPlUri = curCtxCanon.startsWith("spotify:playlist:") ? curCtxCanon : "";
-		const localStats = readListenStats();
+		let localStats = readListenStats();
 		const isLocallyQualified = (type, canon) => {
 			const bucket = type === "album" ? localStats.albums : localStats.playlists;
 			return Boolean(bucket && bucket[canon] && scoreLocalHabitEntry(bucket[canon], now, type).qualified);
@@ -11632,6 +11755,7 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			homeHabit: 0,
 			playHistory: 0,
 			webRecent: 0,
+			crossDeviceIngested: 0,
 			webTopShort: 0,
 			webTopMid: 0,
 		};
@@ -11718,6 +11842,8 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		let webRecentTracks = [];
 		if (webRecentItems.length) {
 			sources.webRecent = webRecentItems.length;
+			sources.crossDeviceIngested = ingestCrossDeviceRecentlyPlayed(webRecentItems);
+			localStats = readListenStats();
 			const seen = new Set();
 			for (let i = 0; i < webRecentItems.length; i++) {
 				const e = webRecentItems[i];
@@ -11899,20 +12025,25 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 		};
 
 		// Qualification gate on Web recently-played (albums REQUIRE direct album context AND 4+ unique tracks)
+		// Skip adding server score when already locally qualified (zero double-counting after cross-device ingestion!)
 		for (const [canon, st] of rpAlbStats.entries()) {
 			const dayCount = st.days.size;
 			if (st.tracks.size >= 4 && (dayCount >= 2 || st.plays >= 5 || st.ms >= 20 * 60 * 1000)) {
 				markDirectAlbum(canon);
-				const sc = (st.ms / 3600000) * 18 + st.plays * 1.4 + (dayCount >= 2 ? dayCount * 10 : 0);
-				addServerScore(albScores, canon, sc, { activeDays: dayCount, totalMs: st.ms, lastPlayedAt: st.lastPlayedAt, name: st.name, subtitle: st.subtitle, image: st.image });
+				if (!isLocallyQualified("album", canon)) {
+					const sc = (st.ms / 3600000) * 18 + st.plays * 1.4 + (dayCount >= 2 ? dayCount * 10 : 0);
+					addServerScore(albScores, canon, sc, { activeDays: dayCount, totalMs: st.ms, lastPlayedAt: st.lastPlayedAt, name: st.name, subtitle: st.subtitle, image: st.image });
+				}
 			}
 		}
 		if (directAlbumDirty) writeDirectAlbumEvidence(directAlbumMap, now);
 		for (const [canon, st] of rpPlStats.entries()) {
 			const dayCount = st.days.size;
 			if (dayCount >= 2 || st.plays >= 5 || st.ms >= 20 * 60 * 1000) {
-				const sc = (st.ms / 3600000) * 18 + st.plays * 1.4 + (dayCount >= 2 ? dayCount * 10 : 0);
-				addServerScore(plScores, canon, sc, { activeDays: dayCount, totalMs: st.ms, lastPlayedAt: st.lastPlayedAt, subtitle: "Playlist" });
+				if (!isLocallyQualified("playlist", canon)) {
+					const sc = (st.ms / 3600000) * 18 + st.plays * 1.4 + (dayCount >= 2 ? dayCount * 10 : 0);
+					addServerScore(plScores, canon, sc, { activeDays: dayCount, totalMs: st.ms, lastPlayedAt: st.lastPlayedAt, subtitle: "Playlist" });
+				}
 			}
 		}
 
@@ -12877,9 +13008,30 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			}
 
 			let idleCacheTrimTimer = 0;
+			const triggerFocusCloudSync = (awayMs = 0) => {
+				const now = Date.now();
+				if (now - (lclState.lastCloudSyncAt || 0) < 60000 && awayMs < 30000) return;
+				lclState.lastCloudSyncAt = now;
+				lclState.lastRecentFetchAt = now;
+				if (awayMs > 5 * 60 * 1000 && lclState.homeGqlCache) lclState.homeGqlCache.fetchedAt = 0;
+				safe(() => {
+					const skipPins = Date.now() < (lclState.ignoreNativePinUntil || 0);
+					Promise.all([loadLclPlaylists(true), loadLclAlbums(true)]).then(async () => {
+						if (!skipPins) await loadLclPinned(true);
+						await loadLclRecentAndTop();
+						safe(renderHomeRecentlyPlayed);
+						safe(requestHomeShelvesRender);
+						safe(requestLibraryRender);
+						if (lclState.view === "detail" && lclState.detailPayload?.uri) {
+							safe(() => syncDetailCollectionButtons(lclState.detailPayload.uri));
+						}
+					}).catch(() => {});
+				});
+			};
 			document.addEventListener?.("visibilitychange", () => {
 				safe(syncActiveMotionCovers);
 				if (document.hidden) {
+					lclState.lastHiddenAt = Date.now();
 					safe(() => recordCurrentCollectionProgress(true));
 					if (idleCacheTrimTimer) clearTimeout(idleCacheTrimTimer);
 					idleCacheTrimTimer = setTimeout(() => {
@@ -12894,11 +13046,16 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 						clearTimeout(idleCacheTrimTimer);
 						idleCacheTrimTimer = 0;
 					}
-					if (Date.now() - (lclState.lastRecentFetchAt || 0) > 10 * 60 * 1000) {
-						lclState.lastRecentFetchAt = Date.now();
-						safe(() => loadLclRecentAndTop().then(() => { safe(renderHomeRecentlyPlayed); safe(requestHomeShelvesRender); }));
+					const awayMs = lclState.lastHiddenAt ? Math.max(0, Date.now() - lclState.lastHiddenAt) : 0;
+					lclState.lastHiddenAt = 0;
+					if (awayMs >= 30000 || Date.now() - (lclState.lastRecentFetchAt || 0) > 10 * 60 * 1000) {
+						triggerFocusCloudSync(awayMs);
 					}
 				}
+			});
+			window.addEventListener?.("focus", () => {
+				if (document.hidden) return;
+				triggerFocusCloudSync(0);
 			});
 			window.addEventListener?.("beforeunload", () => safe(() => recordCurrentCollectionProgress(true)));
 
@@ -15267,23 +15424,59 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 					posCandidates.push({ after: { uri: nativeOrder[idx - 1] } });
 					if (idx < nativeOrder.length - 1) posCandidates.push({ before: { uri: nativeOrder[idx + 1] } });
 				}
-				lclState.ignoreNativePinUntil = Date.now() + 900;
+				lclState.ignoreNativePinUntil = Date.now() + 1200;
+				const buildMovePinPayload = () => (
+					idx === 0
+						? (nativeOrder.length > 1 ? { moveUri: canonMoved, beforeUri: nativeOrder[1] } : { moveUri: canonMoved, first: true })
+						: { moveUri: canonMoved, afterUri: nativeOrder[idx - 1] }
+				);
+				const readNativePinIndex = async () => {
+					if (typeof libApi?.getContents !== "function") return -2;
+					try {
+						const res = await libApi.getContents({ offset: 0, limit: 100, flattenTree: true });
+						const rawList = Array.isArray(res?.pinned) && res.pinned.length ? res.pinned : (Array.isArray(res?.items) ? res.items.filter((x) => isSpotifyItemPinned(x)) : []);
+						const uris = rawList.map((x) => canonicalCollectionUri(x?.uri)).filter((u) => u && u !== "spotify:collection:tracks");
+						return uris.indexOf(canonMoved);
+					} catch {
+						return -2;
+					}
+				};
+				const persistNativeSig = () => {
+					const nextSig = nativeOrder.join("|");
+					lclState.lastFetchedNativeSig = nextSig;
+					writeLastNativePinSig(nextSig);
+				};
+				const callNativeMovePin = async () => {
+					if (typeof libApi._your_library?.movePin !== "function") return false;
+					try {
+						const res = await libApi._your_library.movePin(buildMovePinPayload());
+						if (res && res.status === 2) return false;
+						persistNativeSig();
+						return true;
+					} catch {
+						return false;
+					}
+				};
+				let pinCallOk = false;
 				for (const pos of posCandidates) {
 					try {
 						await libApi.pin(canonMoved, pos);
-						return true;
+						pinCallOk = true;
+						break;
 					} catch {}
 				}
-				if (typeof libApi._your_library?.movePin === "function") {
-					try {
-						const payload = idx === 0
-							? (nativeOrder.length > 1 ? { uri: canonMoved, beforeUri: nativeOrder[1] } : { uri: canonMoved, first: true })
-							: { uri: canonMoved, afterUri: nativeOrder[idx - 1] };
-						await libApi._your_library.movePin(payload);
-						return true;
-					} catch {}
+				if (pinCallOk) {
+					if (typeof libApi._your_library?.movePin === "function") {
+						const actualIdx = await readNativePinIndex();
+						if (actualIdx >= 0 && actualIdx !== idx) {
+							const moved = await callNativeMovePin();
+							if (moved) return true;
+						}
+					}
+					persistNativeSig();
+					return true;
 				}
-				return false;
+				return await callNativeMovePin();
 			}
 
 			function commitPinnedReorder(newSubsetUris, movedUri) {
@@ -15592,6 +15785,12 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 				}
 				if (nativeSynced) {
 					updateCustomPinOverride(type, canon, shouldPin, info, true);
+					const nextNativeUris = (lclState.pinned || [])
+						.map((x) => canonicalCollectionUri(x?.uri))
+						.filter((u) => u && !customOnlySet.has(u));
+					const nextSig = nextNativeUris.join("|");
+					lclState.lastFetchedNativeSig = nextSig;
+					writeLastNativePinSig(nextSig);
 					return { nativeSynced: true, limitHit: false };
 				}
 				updateCustomPinOverride(type, canon, shouldPin, info, false);
@@ -19806,23 +20005,44 @@ ${i}`:i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS)){const s=t
 			safe(keepCanvasAliveOverLauncher);
 			const bindNativePinEventsOnce = () => {
 				if (lclState.nativePinEventBound) return true;
-				const evApi = Spicetify.Platform?.LibraryAPI?.getEvents?.();
-				if (!evApi?.addListener) return false;
+				const libEv = Spicetify.Platform?.LibraryAPI?.getEvents?.();
+				const rootEv = Spicetify.Platform?.RootlistAPI?.getEvents?.();
+				if (!libEv?.addListener && !rootEv?.addListener) return false;
 				lclState.nativePinEventBound = true;
+				const scheduleCloudLibrarySync = (delayMs = 350) => {
+					if (lclState.nativePinSyncTimer) clearTimeout(lclState.nativePinSyncTimer);
+					lclState.nativePinSyncTimer = setTimeout(async () => {
+						lclState.nativePinSyncTimer = 0;
+						if (lclState.cloudSyncInFlight) return;
+						lclState.cloudSyncInFlight = true;
+						lclState.lastCloudSyncAt = Date.now();
+						try {
+							const skipPins = Date.now() < (lclState.ignoreNativePinUntil || 0);
+							await Promise.all([loadLclPlaylists(true), loadLclAlbums(true)]);
+							if (!skipPins) await loadLclPinned(true);
+							lclState.libIndexDirty = true;
+							safe(requestHomeShelvesRender);
+							safe(requestLibraryRender);
+							if (lclState.view === "detail" && lclState.detailPayload?.uri) {
+								safe(() => syncDetailCollectionButtons(lclState.detailPayload.uri));
+							}
+						} catch {} finally {
+							lclState.cloudSyncInFlight = false;
+						}
+					}, delayMs);
+				};
 				try {
-					evApi.addListener("update_pin", () => {
-						if (Date.now() < lclState.ignoreNativePinUntil) return;
-						if (lclState.nativePinSyncTimer) clearTimeout(lclState.nativePinSyncTimer);
-						lclState.nativePinSyncTimer = setTimeout(() => {
-							lclState.nativePinSyncTimer = 0;
-							safe(() => {
-								loadLclPinned(true).then(() => {
-									safe(renderHomePinned);
-									safe(requestLibraryRender);
-								}).catch(() => {});
-							});
-						}, 220);
-					});
+					if (libEv?.addListener) {
+						libEv.addListener("update_pin", () => {
+							if (Date.now() < (lclState.ignoreNativePinUntil || 0)) return;
+							scheduleCloudLibrarySync(220);
+						});
+						libEv.addListener("update", () => scheduleCloudLibrarySync(350));
+						libEv.addListener("update_item", () => scheduleCloudLibrarySync(350));
+					}
+					if (rootEv?.addListener) {
+						rootEv.addListener("update", () => scheduleCloudLibrarySync(350));
+					}
 				} catch {}
 				return true;
 			};
